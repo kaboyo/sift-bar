@@ -1,0 +1,15 @@
+.build/
+*.app/
+*.o
+*.d
+.DS_Store
+*.dmg
+*.icns
+.make_icon
+AppIcon.iconset/
+dist-staging/
+xcuserdata/
+*.xcworkspace/xcuserdata/
+proxy/.wrangler/
+proxy/.dev.vars
+proxy/node_modules/

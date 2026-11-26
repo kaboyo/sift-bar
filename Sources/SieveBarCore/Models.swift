@@ -1,0 +1,409 @@
+import AppKit
+import Foundation
+
+public struct Feed: Codable, Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var title: String
+    public var url: String
+    public var isEnabled: Bool
+    public var includeKeywords: String
+    public var excludeKeywords: String
+
+    public init(
+        id: UUID = UUID(),
+        title: String,
+        url: String,
+        isEnabled: Bool = true,
+        includeKeywords: String = "",
+        excludeKeywords: String = ""
+    ) {
+        self.id = id
+        self.title = title
+        self.url = url
+        self.isEnabled = isEnabled
+        self.includeKeywords = includeKeywords
+        self.excludeKeywords = excludeKeywords
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, url, isEnabled, includeKeywords, excludeKeywords
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        url = try container.decode(String.self, forKey: .url)
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        includeKeywords = try container.decodeIfPresent(String.self, forKey: .includeKeywords) ?? ""
+        excludeKeywords = try container.decodeIfPresent(String.self, forKey: .excludeKeywords) ?? ""
+    }
+
+    /// Returns true if the item matches optional include/exclude keyword filters.
+    public func matches(title itemTitle: String, summary: String) -> Bool {
+        let haystack = (itemTitle + " " + summary).lowercased()
+        let includes = Self.parseKeywords(includeKeywords)
+        if !includes.isEmpty && !includes.contains(where: { haystack.contains($0) }) {
+            return false
+        }
+        let excludes = Self.parseKeywords(excludeKeywords)
+        if excludes.contains(where: { haystack.contains($0) }) {
+            return false
+        }
+        return true
+    }
+
+    public static func parseKeywords(_ raw: String) -> [String] {
+        raw.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+    }
+}
+
+public struct FeedPreset: Identifiable, Equatable, Sendable {
+    public var id: String { url }
+    public let title: String
+    public let url: String
+    public let includeKeywords: String
+    public let excludeKeywords: String
+
+    public init(
+        title: String,
+        url: String,
+        includeKeywords: String = "",
+        excludeKeywords: String = ""
+    ) {
+        self.title = title
+        self.url = url
+        self.includeKeywords = includeKeywords
+        self.excludeKeywords = excludeKeywords
+    }
+}
+
+public enum ChannelKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case fellowships = "fellowships"
+    case scholarships = "scholarships"
+    case jobs = "jobs"
+    case grants = "grants"
+    case custom = "custom"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .fellowships: return "Fellowships"
+        case .scholarships: return "Scholarships"
+        case .jobs: return "Remote & AI Jobs"
+        case .grants: return "Research Grants"
+        case .custom: return "Custom"
+        }
+    }
+
+    public var defaultIcon: String {
+        switch self {
+        case .fellowships: return "rosette"
+        case .scholarships: return "graduationcap"
+        case .jobs: return "briefcase"
+        case .grants: return "building.columns"
+        case .custom: return "tray.full"
+        }
+    }
+
+    public var defaultSievePrompt: String {
+        switch self {
+        case .fellowships:
+            return "This announcement describes a real, actionable fellowship, training award, or funded research fellowship call (not a generic career-advice blog post, opinion essay, or unrelated news article)."
+        case .scholarships:
+            return "This announcement describes an actionable scholarship, tuition award, or funded degree opportunity (not student-loan policy news, general study tips, or unrelated articles)."
+        case .jobs:
+            return "This announcement describes an actionable job opening or funded technical/research role (not a generic career guide, hiring market commentary, or spam)."
+        case .grants:
+            return "This announcement describes an actionable research grant, funding opportunity announcement (FOA/RFA), or request for proposals (not general agency news or administrative notices)."
+        case .custom:
+            return "This announcement describes a real, actionable opportunity matching this channel's topic (not generic commentary, news roundups, or unrelated articles)."
+        }
+    }
+
+    public var defaultTracks: [String: String] {
+        switch self {
+        case .fellowships:
+            return [
+                "predoctoral": "Graduate student, PhD, or predoctoral fellowship",
+                "postdoctoral": "Postdoctoral fellowship or post-PhD research fellowship",
+                "early_career": "Early-career faculty, transition award (e.g., K99/R00, K01, K08, K23), or junior group leader",
+                "visiting_policy": "Visiting scholar, policy, journalism, industry, or non-academic fellowship",
+                "other": "Advice article, general notice, or non-fellowship announcement"
+            ]
+        case .scholarships:
+            return [
+                "undergraduate": "Bachelor's, college, or undergraduate scholarship",
+                "masters": "Master's or taught graduate scholarship",
+                "phd": "PhD or doctoral scholarship",
+                "exchange_summer": "Short-term exchange, summer school, or language program scholarship",
+                "other": "Student loan news, general advice article, or non-scholarship item"
+            ]
+        case .jobs:
+            return [
+                "ai_ml": "AI, machine learning, data science, or LLM engineering role",
+                "software": "Software engineering, backend, frontend, full-stack, or systems role",
+                "research_science": "Research scientist, bioinformatician, or R&D role",
+                "product_ops": "Product, design, developer relations, or operations role",
+                "other": "Career advice post, webinar, or non-job announcement"
+            ]
+        case .grants:
+            return [
+                "r01_major": "Major independent research project grant (e.g., R01, standard NSF research award)",
+                "exploratory": "Exploratory, pilot, seed, or small grant (e.g., R21, R03, EAGER)",
+                "training_career": "Training, institutional capacity, or career development grant",
+                "collaborative": "Multi-investigator, center, consortium, or international collaborative grant",
+                "other": "Policy notice, webinar, or non-grant announcement"
+            ]
+        case .custom:
+            return [
+                "primary": "Direct, high-value actionable opportunity",
+                "secondary": "Related or adjacent call",
+                "other": "Advice article, general notice, or unrelated item"
+            ]
+        }
+    }
+
+    public var presets: [FeedPreset] {
+        switch self {
+        case .fellowships:
+            return [
+                FeedPreset(
+                    title: "ProFellow",
+                    url: "https://www.profellow.com/feed/"
+                ),
+                FeedPreset(
+                    title: "Opportunity Desk — Fellowships",
+                    url: "https://opportunitydesk.org/category/fellowships/feed/"
+                ),
+                FeedPreset(
+                    title: "Opportunities For Africans — Fellowships",
+                    url: "https://www.opportunitiesforafricans.com/category/fellowships/feed/"
+                ),
+                FeedPreset(
+                    title: "EURAXESS Research & MSCA",
+                    url: "https://euraxess.ec.europa.eu/job-feed"
+                ),
+                FeedPreset(
+                    title: "NSF Upcoming Due Dates (Fellowships)",
+                    url: "https://www.nsf.gov/rss/rss_www_funding-upcoming/rss.xml",
+                    includeKeywords: "fellowship, postdoc, graduate research"
+                ),
+                FeedPreset(
+                    title: "NIH Guide Funding Opportunities (F/K Awards)",
+                    url: "https://grants.nih.gov/grants/guide/newsfeed/fundingopps.xml",
+                    includeKeywords: "fellowship, F30, F31, F32, F99, K01, K08, K23, K99"
+                ),
+                FeedPreset(
+                    title: "Google News: Postdoctoral Fellowships",
+                    url: "https://news.google.com/rss/search?q=postdoctoral+fellowship+application+deadline&hl=en-US&gl=US&ceid=US:en"
+                )
+            ]
+        case .scholarships:
+            return [
+                FeedPreset(
+                    title: "Scholars4Dev",
+                    url: "https://www.scholars4dev.com/feed/"
+                ),
+                FeedPreset(
+                    title: "Opportunities For Africans — Scholarships",
+                    url: "https://www.opportunitiesforafricans.com/category/scholarships/feed/"
+                ),
+                FeedPreset(
+                    title: "IOScholarships",
+                    url: "https://ioscholarships.com/feed/"
+                ),
+                FeedPreset(
+                    title: "Opportunities Corners",
+                    url: "https://opportunitiescorners.com/feed/"
+                ),
+                FeedPreset(
+                    title: "ScholarshipOwl Blog",
+                    url: "https://www.scholarshipowl.com/blog/feed"
+                ),
+                FeedPreset(
+                    title: "Google News: Fully Funded Masters / PhD Scholarships",
+                    url: "https://news.google.com/rss/search?q=fully+funded+masters+PhD+scholarship&hl=en-US&gl=US&ceid=US:en"
+                ),
+                FeedPreset(
+                    title: "Google News: Chevening / Fulbright / DAAD",
+                    url: "https://news.google.com/rss/search?q=Chevening+OR+Fulbright+OR+DAAD+scholarship+applications&hl=en-US&gl=US&ceid=US:en"
+                )
+            ]
+        case .jobs:
+            return [
+                FeedPreset(
+                    title: "Himalayas Remote Jobs",
+                    url: "https://himalayas.app/jobs/rss"
+                ),
+                FeedPreset(
+                    title: "We Work Remotely — Programming",
+                    url: "https://weworkremotely.com/categories/remote-programming-jobs.rss"
+                ),
+                FeedPreset(
+                    title: "Remotive — AI & ML",
+                    url: "https://remotive.com/remote-jobs/artificial-intelligence/feed"
+                ),
+                FeedPreset(
+                    title: "Remotive — All Remote Jobs",
+                    url: "https://remotive.com/remote-jobs/feed"
+                )
+            ]
+        case .grants:
+            return [
+                FeedPreset(
+                    title: "NIH Funding Opportunities",
+                    url: "https://grants.nih.gov/grants/guide/newsfeed/fundingopps.xml"
+                ),
+                FeedPreset(
+                    title: "NSF Funding Announcements",
+                    url: "https://www.nsf.gov/rss/rss_www_funding_pgm_annc_inf.xml"
+                ),
+                FeedPreset(
+                    title: "NSF Upcoming Due Dates",
+                    url: "https://www.nsf.gov/rss/rss_www_funding-upcoming/rss.xml"
+                )
+            ]
+        case .custom:
+            return []
+        }
+    }
+}
+
+public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var icon: String
+    public var kind: ChannelKind
+    public var isEnabled: Bool
+    public var feeds: [Feed]
+    public var mode: SieveMode
+    public var sievePrompt: String
+    public var tracks: [String: String]
+    public var targetTrack: String
+    public var selectionCriteria: String
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        icon: String? = nil,
+        kind: ChannelKind = .custom,
+        isEnabled: Bool = true,
+        feeds: [Feed] = [],
+        mode: SieveMode = .balanced,
+        sievePrompt: String? = nil,
+        tracks: [String: String]? = nil,
+        targetTrack: String = "any",
+        selectionCriteria: String = ""
+    ) {
+        self.id = id
+        self.name = name
+        self.icon = icon ?? kind.defaultIcon
+        self.kind = kind
+        self.isEnabled = isEnabled
+        self.feeds = feeds
+        self.mode = mode
+        self.sievePrompt = sievePrompt ?? kind.defaultSievePrompt
+        self.tracks = tracks ?? kind.defaultTracks
+        self.targetTrack = targetTrack
+        self.selectionCriteria = selectionCriteria
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, icon, kind, isEnabled, feeds, mode, sievePrompt, tracks, targetTrack, selectionCriteria
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedKind = try container.decodeIfPresent(ChannelKind.self, forKey: .kind) ?? .custom
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        kind = decodedKind
+        icon = try container.decodeIfPresent(String.self, forKey: .icon) ?? decodedKind.defaultIcon
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        feeds = try container.decodeIfPresent([Feed].self, forKey: .feeds) ?? []
+        mode = try container.decodeIfPresent(SieveMode.self, forKey: .mode) ?? .balanced
+        sievePrompt = try container.decodeIfPresent(String.self, forKey: .sievePrompt) ?? decodedKind.defaultSievePrompt
+        tracks = try container.decodeIfPresent([String: String].self, forKey: .tracks) ?? decodedKind.defaultTracks
+        targetTrack = try container.decodeIfPresent(String.self, forKey: .targetTrack) ?? "any"
+        selectionCriteria = try container.decodeIfPresent(String.self, forKey: .selectionCriteria) ?? ""
+    }
+
+    public var orderedTrackKeys: [String] {
+        tracks.keys.filter { $0 != "other" }.sorted()
+    }
+}
+
+public struct FeedItem: Identifiable, Equatable, Sendable {
+    public var id: String
+    public var title: String
+    public var link: String
+    public var summary: String
+    public var pubDate: Date?
+    public var feedTitle: String
+    public var feedId: UUID
+    public var channelId: UUID
+    public var channelName: String
+    public var channelIcon: String
+
+    public init(
+        id: String,
+        title: String,
+        link: String,
+        summary: String,
+        pubDate: Date?,
+        feedTitle: String,
+        feedId: UUID,
+        channelId: UUID,
+        channelName: String,
+        channelIcon: String
+    ) {
+        self.id = id
+        self.title = title
+        self.link = link
+        self.summary = summary
+        self.pubDate = pubDate
+        self.feedTitle = feedTitle
+        self.feedId = feedId
+        self.channelId = channelId
+        self.channelName = channelName
+        self.channelIcon = channelIcon
+    }
+
+    public static func == (lhs: FeedItem, rhs: FeedItem) -> Bool {
+        lhs.id == rhs.id
+    }
+}
+
+public struct FeedStatus: Equatable, Sendable {
+    public var lastError: String?
+    public var lastItemCount: Int
+    public var lastChecked: Date
+
+    public init(lastError: String? = nil, lastItemCount: Int = 0, lastChecked: Date = Date()) {
+        self.lastError = lastError
+        self.lastItemCount = lastItemCount
+        self.lastChecked = lastChecked
+    }
+}
+
+/// Validates that a URL string uses http or https and has a non-empty host.
+public func validatedHTTPURL(_ urlString: String) -> URL? {
+    let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let url = URL(string: trimmed),
+          let scheme = url.scheme?.lowercased(),
+          (scheme == "https" || scheme == "http"),
+          let host = url.host,
+          !host.isEmpty
+    else { return nil }
+    return url
+}
+
+/// Only opens URLs with http or https schemes. Rejects file://, applescript://, javascript:, etc.
+public func openFeedURL(_ urlString: String) {
+    guard let url = validatedHTTPURL(urlString) else { return }
+    NSWorkspace.shared.open(url)
+}
