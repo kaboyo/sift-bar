@@ -1,41 +1,26 @@
-# SieveBar Jev Proxy
+# SieveBar Proxy
 
-Optional zero-dependency relay for `POST /v1/systemone` so your `TYPESAFE_API_KEY` stays on a server or local relay instead of being stored on client Macs.
+Optional zero-dependency relay for `POST /v1/systemone` so your `TYPESAFE_API_KEY` stays on a local server or Cloudflare Worker instead of the macOS client.
 
-## Endpoints
-
-- `GET /health` → `{"ok": true, "service": "sievebar-proxy"}`
-- `POST /` or `POST /v1/systemone` → validates `{ model, state, questions }` (max 64 KB) and forwards to `https://api.typesafe.ai/v1/systemone` with `TYPESAFE_API_KEY`.
-
-## Option 1: Local Node.js (`server.mjs`)
-
-Requires Node.js 18+ (uses built-in `node:http` and `fetch`, no `npm install` needed):
+## Option 1: Local Node.js (18+)
 
 ```bash
-TYPESAFE_API_KEY="ts_live_..." node server.mjs
+TYPESAFE_API_KEY="your-key" node server.mjs
+# Optional client auth token:
+TYPESAFE_API_KEY="your-key" PROXY_AUTH_TOKEN="local-secret" PORT=8787 node server.mjs
 ```
 
-Optional environment variables:
+In SieveBar → **Manage Sieves → Jev Engine & Proxy**:
+- Set **Endpoint Mode** to **Custom Proxy**
+- Set **Proxy URL** to `http://127.0.0.1:8787/v1/systemone`
+- If `PROXY_AUTH_TOKEN` is set, enter it in **Proxy Token**
 
-- `HOST` (default `127.0.0.1`)
-- `PORT` (default `8787`)
-- `PROXY_AUTH_TOKEN` (optional shared bearer token required from SieveBar clients)
-- `TYPESAFE_UPSTREAM_URL` (default `https://api.typesafe.ai/v1/systemone`)
-
-## Option 2: Cloudflare Workers (`worker.js`)
+## Option 2: Cloudflare Workers
 
 ```bash
-cd proxy
 npx wrangler secret put TYPESAFE_API_KEY
-# Optional client token:
-npx wrangler secret put PROXY_AUTH_TOKEN
+npx wrangler secret put PROXY_AUTH_TOKEN   # recommended for public deployments
 npx wrangler deploy
 ```
 
-## Configuring SieveBar
-
-1. Open SieveBar → **gear icon** → **Jev Engine & API**.
-2. Switch **Connection** to **Custom Proxy**.
-3. Set **Proxy Endpoint URL** to `http://127.0.0.1:8787/v1/systemone` (local) or `https://<your-worker>.workers.dev/v1/systemone` (Cloudflare).
-4. If you configured `PROXY_AUTH_TOKEN`, enter it in **Proxy Auth Token** (or set `SIEVEBAR_PROXY_TOKEN`).
-5. Click **Save Engine Settings**.
+Then set SieveBar's **Proxy URL** to `https://<your-worker>.workers.dev/v1/systemone` and **Proxy Token** to the token you configured.

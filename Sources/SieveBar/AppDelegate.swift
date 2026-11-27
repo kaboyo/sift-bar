@@ -48,7 +48,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotifi
 
     private func setupPopover() {
         popover = NSPopover()
-        popover.contentSize = NSSize(width: 480, height: 580)
+        popover.contentSize = NSSize(width: 460, height: 580)
         popover.behavior = .transient
 
         let contentView = ContentView(onManageSieves: { [weak self] in
@@ -85,10 +85,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotifi
             let view = ManageSievesView().environmentObject(sieveManager)
             let controller = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: controller)
-            window.title = "Manage Sieves & Channels"
+            window.title = "SieveBar — Manage Channels & Jev Sieve"
             window.styleMask = [.titled, .closable, .resizable]
-            window.minSize = NSSize(width: 680, height: 520)
-            window.setContentSize(NSSize(width: 760, height: 600))
+            window.setContentSize(NSSize(width: 640, height: 640))
             window.center()
             manageSievesWindow = window
 

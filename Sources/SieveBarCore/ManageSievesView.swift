@@ -1,102 +1,119 @@
 import SwiftUI
 
+private enum ManageTab: String, CaseIterable, Identifiable {
+    case channels = "Channels & Feeds"
+    case engine = "Jev Engine & Proxy"
+    var id: String { rawValue }
+}
+
 public struct ManageSievesView: View {
-    public enum Selection: Hashable {
-        case channel(UUID)
-        case engine
-    }
+    @EnvironmentObject var sieveManager: SieveManager
+    @State private var activeTab: ManageTab = .channels
+    @State private var selectedChannelId: UUID?
 
-    @EnvironmentObject var manager: SieveManager
-    @State private var selection: Selection?
-
-    // New channel popover/inline creator
-    @State private var isCreatingChannel = false
+    // New channel form
+    @State private var showNewChannelForm = false
     @State private var newChannelName = ""
     @State private var newChannelKind: ChannelKind = .custom
 
-    // Channel editor draft state
-    @State private var channelNameDraft = ""
+    // Channel editor fields
     @State private var channelMode: SieveMode = .balanced
-    @State private var channelTargetTrack = "any"
-    @State private var channelCriteria = ""
-    @State private var channelPrompt = ""
+    @State private var channelTargetTrack: String = "any"
+    @State private var channelCriteria: String = ""
+    @State private var channelPrompt: String = ""
     @State private var channelSavedNotice = false
 
-    // Add custom feed state
+    // New feed form
     @State private var newFeedURL = ""
     @State private var newFeedTitle = ""
     @State private var newIncludeKeywords = ""
     @State private var newExcludeKeywords = ""
-    @State private var urlError: String?
+    @State private var feedURLError: String?
 
-    // Engine configuration draft state
+    // Engine & Proxy fields
     @State private var endpointMode: JevEndpointMode = .direct
-    @State private var apiKeyInput = ""
     @State private var proxyURLInput = ""
-    @State private var proxyTokenInput = ""
     @State private var modelInput = "jev-latest"
-    @State private var engineError: String?
+    @State private var apiKeyInput = ""
+    @State private var proxyTokenInput = ""
     @State private var engineSavedNotice = false
 
     public init() {}
 
     public var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 215)
-            Divider()
-            detailPane
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(minWidth: 680, idealWidth: 760, minHeight: 520, idealHeight: 600)
-        .onAppear {
-            if selection == nil {
-                if let first = manager.channels.first {
-                    selection = .channel(first.id)
-                } else {
-                    selection = .engine
+        VStack(spacing: 0) {
+            HStack {
+                Text("SieveBar Settings")
+                    .font(.headline)
+                Spacer()
+                Picker("", selection: $activeTab) {
+                    ForEach(ManageTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .frame(width: 290)
             }
-            loadSelectedChannelDraft()
-            loadEngineDraft()
+            .padding()
+
+            Divider()
+
+            switch activeTab {
+            case .channels:
+                channelsAndFeedsTab
+            case .engine:
+                engineAndProxyTab
+            }
         }
-        .onChange(of: selection) { _ in
-            urlError = nil
+        .frame(width: 640, height: 640)
+        .onAppear {
+            syncEngineInputs()
+            if selectedChannelId == nil {
+                selectedChannelId = sieveManager.channels.first?.id
+            }
+            syncChannelInputs()
+        }
+        .onChange(of: selectedChannelId) { _ in
             channelSavedNotice = false
-            engineSavedNotice = false
-            loadSelectedChannelDraft()
-            loadEngineDraft()
+            feedURLError = nil
+            syncChannelInputs()
         }
     }
 
-    // MARK: - Sidebar
+    // MARK: - Channels & Feeds Tab
 
-    private var sidebar: some View {
+    private var channelsAndFeedsTab: some View {
+        HStack(spacing: 0) {
+            channelSidebar
+                .frame(width: 210)
+            Divider()
+            channelDetailPane
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var channelSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Channels")
-                    .font(.headline)
+                    .font(.subheadline)
+                    .fontWeight(.medium)
                 Spacer()
                 Button {
-                    isCreatingChannel.toggle()
-                    newChannelName = ""
-                    newChannelKind = .custom
+                    showNewChannelForm.toggle()
                 } label: {
-                    Image(systemName: isCreatingChannel ? "xmark" : "plus")
-                        .imageScale(.small)
+                    Image(systemName: "plus")
                 }
                 .buttonStyle(.plain)
-                .help("Add channel")
+                .help("New Channel")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(10)
 
-            if isCreatingChannel {
+            if showNewChannelForm {
                 VStack(alignment: .leading, spacing: 6) {
                     TextField("Channel name", text: $newChannelName)
                         .textFieldStyle(.roundedBorder)
-                        .onSubmit { createChannel() }
-                    Picker("Type", selection: $newChannelKind) {
+                    Picker("Kind", selection: $newChannelKind) {
                         ForEach(ChannelKind.allCases) { kind in
                             Text(kind.displayName).tag(kind)
                         }
@@ -104,12 +121,17 @@ public struct ManageSievesView: View {
                     .labelsHidden()
                     HStack {
                         Button("Cancel") {
-                            isCreatingChannel = false
+                            showNewChannelForm = false
+                            newChannelName = ""
                         }
                         .font(.caption)
                         Spacer()
-                        Button("Add") {
-                            createChannel()
+                        Button("Create") {
+                            if let created = sieveManager.addChannel(name: newChannelName, kind: newChannelKind) {
+                                selectedChannelId = created.id
+                                newChannelName = ""
+                                showNewChannelForm = false
+                            }
                         }
                         .font(.caption)
                         .disabled(newChannelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -120,366 +142,260 @@ public struct ManageSievesView: View {
                 Divider()
             }
 
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(manager.channels) { channel in
-                        sidebarChannelRow(channel)
+            List(selection: $selectedChannelId) {
+                ForEach(sieveManager.channels) { channel in
+                    HStack(spacing: 6) {
+                        Toggle("", isOn: Binding(
+                            get: { channel.isEnabled },
+                            set: { _ in sieveManager.toggleChannelEnabled(channel) }
+                        ))
+                        .labelsHidden()
+
+                        Image(systemName: channel.icon)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(channel.name)
+                                .font(.system(size: 12, weight: .medium))
+                            Text("\(channel.feeds.count) feed(s) • \(channel.mode.rawValue)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
                     }
+                    .tag(channel.id)
                 }
-                .padding(8)
             }
-
-            Divider()
-
-            Button {
-                selection = .engine
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "slider.horizontal.3")
-                        .frame(width: 16)
-                    Text("Jev Engine & API")
-                        .font(.system(size: 13))
-                    Spacer()
-                    Circle()
-                        .fill(manager.isJevConfigured ? Color.green : Color.secondary.opacity(0.4))
-                        .frame(width: 7, height: 7)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(selection == .engine ? Color.accentColor.opacity(0.15) : Color.clear)
-                .cornerRadius(6)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(8)
+            .listStyle(.sidebar)
         }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
     }
 
-    private func sidebarChannelRow(_ channel: SieveChannel) -> some View {
-        let isSelected = selection == .channel(channel.id)
-        return Button {
-            selection = .channel(channel.id)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: channel.icon)
-                    .frame(width: 16)
-                Text(channel.name)
-                    .font(.system(size: 13))
-                    .lineLimit(1)
-                Spacer()
-                Text("\(channel.feeds.count)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .opacity(channel.isEnabled ? 1.0 : 0.5)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(isSelected ? Color.accentColor.opacity(0.15) : Color.clear)
-            .cornerRadius(6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    private var selectedChannel: SieveChannel? {
+        guard let selectedChannelId else { return sieveManager.channels.first }
+        return sieveManager.channels.first(where: { $0.id == selectedChannelId })
     }
-
-    // MARK: - Detail Pane
 
     @ViewBuilder
-    private var detailPane: some View {
-        switch selection {
-        case .channel(let channelId):
-            if let channel = manager.channels.first(where: { $0.id == channelId }) {
-                channelEditor(channel)
-            } else {
-                Text("Select a channel or Jev Engine.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        case .engine, .none:
-            engineEditor
-        }
-    }
-
-    private func channelEditor(_ channel: SieveChannel) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                // Header
-                HStack(spacing: 10) {
-                    Image(systemName: channel.icon)
-                        .font(.title3)
-                    TextField("Channel name", text: $channelNameDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.headline)
-                        .frame(maxWidth: 220)
-                    Text(channel.kind.displayName)
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.14))
-                        .clipShape(Capsule())
-                    Spacer()
-                    Toggle("Enabled", isOn: Binding(
-                        get: { channel.isEnabled },
-                        set: { _ in manager.toggleChannelEnabled(channel) }
-                    ))
-                    Button(role: .destructive) {
-                        removeChannel(channel)
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help("Remove channel")
-                }
-
-                Divider()
-
-                // Feeds section
-                HStack {
-                    Text("Feeds")
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
-                    Spacer()
-                    if !channel.kind.presets.isEmpty {
+    private var channelDetailPane: some View {
+        if let channel = selectedChannel {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Label(channel.name, systemImage: channel.icon)
+                            .font(.headline)
+                        Spacer()
                         Menu("Add Preset...") {
-                            ForEach(channel.kind.presets) { preset in
-                                let alreadyAdded = channel.feeds.contains {
-                                    $0.url.caseInsensitiveCompare(preset.url) == .orderedSame
+                            let presets = channel.kind.presets
+                            if presets.isEmpty {
+                                Text("No presets for custom channel")
+                            } else {
+                                ForEach(presets) { preset in
+                                    let alreadyAdded = channel.feeds.contains {
+                                        $0.url.caseInsensitiveCompare(preset.url) == .orderedSame
+                                    }
+                                    Button(alreadyAdded ? "\(preset.title) (Added)" : preset.title) {
+                                        sieveManager.addFeed(
+                                            to: channel.id,
+                                            url: preset.url,
+                                            title: preset.title,
+                                            includeKeywords: preset.includeKeywords,
+                                            excludeKeywords: preset.excludeKeywords
+                                        )
+                                    }
+                                    .disabled(alreadyAdded)
                                 }
-                                Button(alreadyAdded ? "\(preset.title) (Added)" : preset.title) {
-                                    manager.addFeed(
-                                        to: channel.id,
-                                        url: preset.url,
-                                        title: preset.title,
-                                        includeKeywords: preset.includeKeywords,
-                                        excludeKeywords: preset.excludeKeywords
-                                    )
-                                }
-                                .disabled(alreadyAdded)
                             }
                         }
                         .menuStyle(.borderedButton)
                         .fixedSize()
-                    }
-                }
 
-                if channel.feeds.isEmpty {
-                    Text("No feeds in this channel yet.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 6)
-                } else {
-                    VStack(spacing: 6) {
-                        ForEach(channel.feeds) { feed in
-                            ChannelFeedRow(channelId: channel.id, feed: feed)
-                        }
-                    }
-                }
-
-                // Add Custom Feed form
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Add Custom Feed")
-                        .font(.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(.secondary)
-
-                    TextField("Feed URL (https://...)", text: $newFeedURL)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { addFeed(to: channel.id) }
-
-                    HStack(spacing: 8) {
-                        TextField("Display name (optional)", text: $newFeedTitle)
-                            .textFieldStyle(.roundedBorder)
-                        TextField("Include keywords (comma-separated)", text: $newIncludeKeywords)
-                            .textFieldStyle(.roundedBorder)
-                        TextField("Exclude keywords", text: $newExcludeKeywords)
-                            .textFieldStyle(.roundedBorder)
-                    }
-
-                    if let urlError {
-                        Text(urlError)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-
-                    HStack {
-                        Spacer()
-                        Button("Add Feed") { addFeed(to: channel.id) }
-                            .disabled(newFeedURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-                .padding(10)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
-                .cornerRadius(8)
-
-                Divider()
-
-                // Per-Channel Jev Sieve
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Channel Jev Sieve")
-                            .font(.subheadline)
-                            .fontWeight(.semibold)
-                        Spacer()
-                        channelSieveStatusLabel(for: channel)
-                    }
-
-                    HStack(spacing: 10) {
-                        Picker("Mode", selection: $channelMode) {
-                            ForEach(SieveMode.allCases) { mode in
-                                Text(mode.label).tag(mode)
+                        if sieveManager.channels.count > 1 {
+                            Button(role: .destructive) {
+                                sieveManager.removeChannel(channel)
+                                selectedChannelId = sieveManager.channels.first?.id
+                            } label: {
+                                Image(systemName: "trash")
                             }
+                            .buttonStyle(.borderless)
+                            .help("Delete channel")
                         }
-                        .frame(maxWidth: .infinity)
+                    }
 
-                        Picker("Target Track", selection: $channelTargetTrack) {
-                            Text("Any track").tag("any")
-                            ForEach(channel.orderedTrackKeys, id: \.self) { key in
-                                Text(humanizeTrackKey(key)).tag(key)
+                    // Sieve settings
+                    GroupBox("Channel Jev Sieve") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Picker("Mode", selection: $channelMode) {
+                                    ForEach(SieveMode.allCases) { mode in
+                                        Text(mode.label).tag(mode)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+
+                                Picker("Target Track", selection: $channelTargetTrack) {
+                                    Text("Any Track").tag("any")
+                                    ForEach(channel.orderedTrackKeys, id: \.self) { key in
+                                        Text(key.replacingOccurrences(of: "_", with: " ").capitalized).tag(key)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
                             }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
 
-                    TextField("Selection focus (e.g., computational biology, EU/US, fully funded)", text: $channelCriteria)
-                        .textFieldStyle(.roundedBorder)
+                            TextField("Selection focus (e.g., remote AI/ML, fully funded, EU/US)", text: $channelCriteria)
+                                .textFieldStyle(.roundedBorder)
 
-                    HStack {
-                        Text("Opportunity prompt")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Reset Prompt") {
-                            channelPrompt = channel.kind.defaultSievePrompt
-                        }
-                        .font(.caption)
-                        .buttonStyle(.link)
-                    }
-
-                    TextEditor(text: $channelPrompt)
-                        .font(.system(size: 12))
-                        .frame(height: 64)
-                        .padding(4)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
-                        )
-
-                    if let err = manager.jevLastError {
-                        Text("Last Jev error: \(err)")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-
-                    HStack {
-                        if channelSavedNotice {
-                            Text("Saved & sieving items...")
+                            Text("Opportunity Prompt (noul instruction)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            TextField("Prompt describing valid opportunities", text: $channelPrompt, axis: .vertical)
+                                .textFieldStyle(.roundedBorder)
+                                .lineLimit(2...4)
+
+                            HStack {
+                                if channelSavedNotice {
+                                    Text("Saved & re-sieving...")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Save & Re-sieve") {
+                                    var updated = channel
+                                    updated.mode = channelMode
+                                    updated.targetTrack = channelTargetTrack
+                                    updated.selectionCriteria = channelCriteria
+                                    updated.sievePrompt = channelPrompt
+                                    sieveManager.updateChannel(updated, clearCache: true)
+                                    channelSavedNotice = true
+                                    Task { await sieveManager.runJevSieveOnCurrentItems(channelId: updated.id) }
+                                }
+                            }
                         }
-                        Spacer()
-                        Button("Save & Apply Sieve") {
-                            saveChannelDraft(channel)
+                        .padding(6)
+                    }
+
+                    // Feeds list
+                    GroupBox("Feeds (\(channel.feeds.count))") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if channel.feeds.isEmpty {
+                                Text("No feeds in this channel yet.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.vertical, 6)
+                            } else {
+                                ForEach(channel.feeds) { feed in
+                                    FeedDetailRow(channelId: channel.id, feed: feed)
+                                    if feed.id != channel.feeds.last?.id {
+                                        Divider()
+                                    }
+                                }
+                            }
                         }
+                        .padding(6)
+                    }
+
+                    // Add custom feed
+                    GroupBox("Add Custom Feed") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Feed URL (https://...)", text: $newFeedURL)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit { addFeed(to: channel.id) }
+
+                            TextField("Display name (optional)", text: $newFeedTitle)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit { addFeed(to: channel.id) }
+
+                            HStack(spacing: 8) {
+                                TextField("Include keywords (comma-separated)", text: $newIncludeKeywords)
+                                    .textFieldStyle(.roundedBorder)
+                                TextField("Exclude keywords (comma-separated)", text: $newExcludeKeywords)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+
+                            if let feedURLError {
+                                Text(feedURLError)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                            }
+
+                            HStack {
+                                Spacer()
+                                Button("Add Feed") { addFeed(to: channel.id) }
+                                    .disabled(newFeedURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        }
+                        .padding(6)
                     }
                 }
+                .padding()
             }
-            .padding(16)
-        }
-    }
-
-    @ViewBuilder
-    private func channelSieveStatusLabel(for channel: SieveChannel) -> some View {
-        if channelMode == .off {
-            Text("Disabled")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        } else if manager.isJevConfigured {
-            Text("Active")
-                .font(.caption2)
-                .foregroundStyle(.green)
         } else {
-            Button("Configure Jev Engine") {
-                selection = .engine
-            }
-            .font(.caption2)
-            .buttonStyle(.link)
+            Text("Select or create a channel.")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    // MARK: - Engine Editor
+    // MARK: - Jev Engine & Proxy Tab
 
-    private var engineEditor: some View {
+    private var engineAndProxyTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text("Jev Engine (TypeSafe AI)")
+                    Text("TypeSafe System One Engine")
                         .font(.headline)
                     Spacer()
-                    Text(manager.isJevConfigured ? "Configured" : "Not configured")
-                        .font(.caption2)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background((manager.isJevConfigured ? Color.green : Color.secondary).opacity(0.15))
-                        .foregroundStyle(manager.isJevConfigured ? Color.green : Color.secondary)
-                        .clipShape(Capsule())
+                    engineStatusBadge
                 }
 
-                Divider()
+                GroupBox("Endpoint & Model") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Picker("Endpoint Mode", selection: $endpointMode) {
+                            ForEach(JevEndpointMode.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
 
-                Picker("Connection", selection: $endpointMode) {
-                    ForEach(JevEndpointMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
+                        HStack {
+                            Text("Model")
+                                .frame(width: 110, alignment: .leading)
+                            TextField("jev-latest", text: $modelInput)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        if endpointMode == .direct {
+                            HStack {
+                                Text("TypeSafe API Key")
+                                    .frame(width: 110, alignment: .leading)
+                                SecureField("Stored in macOS Keychain (or TYPESAFE_API_KEY)", text: $apiKeyInput)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            Text("Requests are sent directly to https://api.typesafe.ai/v1/systemone.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            HStack {
+                                Text("Proxy URL")
+                                    .frame(width: 110, alignment: .leading)
+                                TextField("http://127.0.0.1:8787/v1/systemone", text: $proxyURLInput)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            HStack {
+                                Text("Proxy Token")
+                                    .frame(width: 110, alignment: .leading)
+                                SecureField("Optional Bearer token (Keychain)", text: $proxyTokenInput)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            Text("Point to a local proxy/server.mjs or Cloudflare Worker (proxy/worker.js) holding TYPESAFE_API_KEY.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                }
-                .pickerStyle(.segmented)
-
-                if endpointMode == .direct {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("TypeSafe API Key")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        SecureField("TypeSafe API Key (stored in macOS Keychain)", text: $apiKeyInput)
-                            .textFieldStyle(.roundedBorder)
-                        Text("Stored securely in macOS Keychain. Falls back to the TYPESAFE_API_KEY environment variable if left blank.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Proxy Endpoint URL")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("https://your-worker.workers.dev/v1/systemone", text: $proxyURLInput)
-                            .textFieldStyle(.roundedBorder)
-
-                        Text("Proxy Auth Token (optional)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        SecureField("Proxy Auth Token (stored in macOS Keychain)", text: $proxyTokenInput)
-                            .textFieldStyle(.roundedBorder)
-
-                        Text("Sends requests to your proxy/ relay without storing a TypeSafe API key on this Mac. Falls back to SIEVEBAR_PROXY_TOKEN if blank.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                    .padding(8)
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Model")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    TextField("jev-latest", text: $modelInput)
-                        .textFieldStyle(.roundedBorder)
-                }
-
-                if let engineError {
-                    Text(engineError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-
-                if let err = manager.jevLastError {
+                if let err = sieveManager.jevLastError {
                     Text("Last Jev error: \(err)")
                         .font(.caption)
                         .foregroundStyle(.orange)
@@ -487,71 +403,73 @@ public struct ManageSievesView: View {
 
                 HStack {
                     Button("Clear Sieve Cache") {
-                        manager.clearJevCache()
-                        engineSavedNotice = false
+                        sieveManager.clearJevCache()
                     }
-                    Spacer()
+
                     if engineSavedNotice {
-                        Text("Saved engine settings...")
+                        Text("Engine saved & re-sieving...")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Button("Save Engine Settings") {
-                        saveEngineSettings()
+
+                    Spacer()
+
+                    Button("Save & Re-sieve") {
+                        sieveManager.setAPIKey(apiKeyInput)
+                        sieveManager.setProxyToken(proxyTokenInput)
+                        let updated = JevEngineConfig(
+                            endpointMode: endpointMode,
+                            proxyURL: proxyURLInput.trimmingCharacters(in: .whitespacesAndNewlines),
+                            model: modelInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "jev-latest" : modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        )
+                        sieveManager.updateEngineConfig(updated, clearCache: true)
+                        engineSavedNotice = true
+                        Task { await sieveManager.runJevSieveOnCurrentItems() }
                     }
                 }
             }
-            .padding(16)
+            .padding()
         }
     }
 
-    // MARK: - Actions
+    private var engineStatusBadge: some View {
+        let (label, color): (String, Color) = {
+            switch endpointMode {
+            case .direct:
+                let key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                return key.isEmpty ? ("API Key Required", .orange) : ("Active (Direct)", .green)
+            case .proxy:
+                return validatedHTTPURL(proxyURLInput) == nil
+                    ? ("Invalid Proxy URL", .orange)
+                    : ("Active (Proxy)", .green)
+            }
+        }()
 
-    private func createChannel() {
-        guard let created = manager.addChannel(name: newChannelName, kind: newChannelKind) else {
-            return
-        }
-        isCreatingChannel = false
-        newChannelName = ""
-        selection = .channel(created.id)
+        return Text(label)
+            .font(.caption)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.15))
+            .foregroundStyle(color)
+            .clipShape(Capsule())
     }
 
-    private func removeChannel(_ channel: SieveChannel) {
-        manager.removeChannel(channel)
-        if let first = manager.channels.first {
-            selection = .channel(first.id)
-        } else {
-            selection = .engine
-        }
-    }
+    // MARK: - Helpers
 
-    private func loadSelectedChannelDraft() {
-        guard case .channel(let id) = selection,
-              let channel = manager.channels.first(where: { $0.id == id })
-        else { return }
-        channelNameDraft = channel.name
+    private func syncChannelInputs() {
+        guard let channel = selectedChannel else { return }
         channelMode = channel.mode
         channelTargetTrack = channel.targetTrack
         channelCriteria = channel.selectionCriteria
         channelPrompt = channel.sievePrompt
     }
 
-    private func saveChannelDraft(_ channel: SieveChannel) {
-        let liveChannel = manager.channels.first(where: { $0.id == channel.id }) ?? channel
-        let trimmedName = channelNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        var updated = liveChannel
-        if !trimmedName.isEmpty {
-            updated.name = trimmedName
-        }
-        updated.mode = channelMode
-        updated.targetTrack = channelTargetTrack
-        updated.selectionCriteria = channelCriteria.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPrompt = channelPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.sievePrompt = trimmedPrompt.isEmpty ? liveChannel.kind.defaultSievePrompt : trimmedPrompt
-
-        manager.updateChannel(updated, clearCache: true)
-        channelSavedNotice = true
-        Task { await manager.runJevSieveOnCurrentItems(channelId: updated.id) }
+    private func syncEngineInputs() {
+        endpointMode = sieveManager.engineConfig.endpointMode
+        proxyURLInput = sieveManager.engineConfig.proxyURL
+        modelInput = sieveManager.engineConfig.model
+        apiKeyInput = sieveManager.currentAPIKey
+        proxyTokenInput = sieveManager.currentProxyToken
     }
 
     private func addFeed(to channelId: UUID) {
@@ -563,11 +481,11 @@ public struct ManageSievesView: View {
         }
 
         guard validatedHTTPURL(urlString) != nil else {
-            urlError = "Please enter a valid http:// or https:// feed URL."
+            feedURLError = "Please enter a valid http:// or https:// feed URL."
             return
         }
 
-        let added = manager.addFeed(
+        let added = sieveManager.addFeed(
             to: channelId,
             url: urlString,
             title: newFeedTitle,
@@ -576,7 +494,7 @@ public struct ManageSievesView: View {
         )
 
         if !added {
-            urlError = "That feed URL is already configured in this channel."
+            feedURLError = "That feed URL is already configured in this channel."
             return
         }
 
@@ -584,47 +502,12 @@ public struct ManageSievesView: View {
         newFeedTitle = ""
         newIncludeKeywords = ""
         newExcludeKeywords = ""
-        urlError = nil
-    }
-
-    private func loadEngineDraft() {
-        endpointMode = manager.engineConfig.endpointMode
-        apiKeyInput = manager.currentAPIKey
-        proxyURLInput = manager.engineConfig.proxyURL
-        proxyTokenInput = manager.currentProxyToken
-        modelInput = manager.engineConfig.model
-        engineError = nil
-    }
-
-    private func saveEngineSettings() {
-        let trimmedProxy = proxyURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if endpointMode == .proxy && validatedHTTPURL(trimmedProxy) == nil {
-            engineError = "Please enter a valid http:// or https:// proxy endpoint URL."
-            return
-        }
-
-        engineError = nil
-        manager.setAPIKey(apiKeyInput)
-        manager.setProxyToken(proxyTokenInput)
-
-        let trimmedModel = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let newConfig = JevEngineConfig(
-            endpointMode: endpointMode,
-            proxyURL: trimmedProxy,
-            model: trimmedModel.isEmpty ? "jev-latest" : trimmedModel
-        )
-        manager.updateEngineConfig(newConfig, clearCache: true)
-        engineSavedNotice = true
-        Task { await manager.runJevSieveOnCurrentItems() }
-    }
-
-    private func humanizeTrackKey(_ key: String) -> String {
-        key.replacingOccurrences(of: "_", with: " ").capitalized
+        feedURLError = nil
     }
 }
 
-private struct ChannelFeedRow: View {
-    @EnvironmentObject var manager: SieveManager
+private struct FeedDetailRow: View {
+    @EnvironmentObject var sieveManager: SieveManager
     let channelId: UUID
     let feed: Feed
 
@@ -632,22 +515,22 @@ private struct ChannelFeedRow: View {
         HStack(spacing: 10) {
             Toggle("", isOn: Binding(
                 get: { feed.isEnabled },
-                set: { _ in manager.toggleFeedEnabled(feed, in: channelId) }
+                set: { _ in sieveManager.toggleFeedEnabled(feed, in: channelId) }
             ))
             .labelsHidden()
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(feed.title)
-                        .font(.system(size: 13))
-                    if let status = manager.statuses[feed.id], let error = status.lastError {
+                        .font(.system(size: 12, weight: .medium))
+                    if let status = sieveManager.statuses[feed.id], let error = status.lastError {
                         Text(error)
                             .font(.caption2)
                             .foregroundStyle(.orange)
                     }
                 }
                 Text(feed.url)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -666,7 +549,7 @@ private struct ChannelFeedRow: View {
             Spacer()
 
             Button {
-                manager.removeFeed(feed, from: channelId)
+                sieveManager.removeFeed(feed, from: channelId)
             } label: {
                 Image(systemName: "trash")
                     .foregroundStyle(.secondary)
@@ -675,8 +558,6 @@ private struct ChannelFeedRow: View {
             .buttonStyle(.plain)
             .help("Remove feed")
         }
-        .padding(8)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
-        .cornerRadius(6)
+        .padding(.vertical, 2)
     }
 }

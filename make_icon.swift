@@ -60,11 +60,16 @@ for (name, pixels) in sizes {
 
     NSGraphicsContext.restoreGraphicsState()
 
+    let dpi: Double = name.hasSuffix("@2x") ? 144.0 : 72.0
+    let pngProps = [
+        kCGImagePropertyDPIWidth: dpi,
+        kCGImagePropertyDPIHeight: dpi,
+    ] as CFDictionary
     let dest = CGImageDestinationCreateWithURL(
         URL(fileURLWithPath: "\(iconsetDir)/\(name).png") as CFURL,
         "public.png" as CFString, 1, nil
     )!
-    CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+    CGImageDestinationAddImage(dest, ctx.makeImage()!, pngProps)
     CGImageDestinationFinalize(dest)
 
     print("  \(name).png (\(pixels)px)")

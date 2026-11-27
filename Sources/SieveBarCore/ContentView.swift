@@ -1,7 +1,7 @@
 import SwiftUI
 
 public struct ContentView: View {
-    @EnvironmentObject var manager: SieveManager
+    @EnvironmentObject var sieveManager: SieveManager
     @State private var selectedChannelId: UUID? = nil
     @State private var searchText = ""
     @State private var showSievedOut = false
@@ -15,7 +15,7 @@ public struct ContentView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            channelStrip
+            channelFilterBar
             Divider()
             searchBar
             Divider()
@@ -23,12 +23,12 @@ public struct ContentView: View {
             Divider()
             footer
         }
-        .frame(width: 480, height: 580)
-        .onChange(of: manager.channels) { channels in
-            if let selectedChannelId,
-               !channels.contains(where: { $0.id == selectedChannelId && $0.isEnabled })
+        .frame(width: 460, height: 580)
+        .onChange(of: sieveManager.channels) { _ in
+            if let selected = selectedChannelId,
+               !sieveManager.channels.contains(where: { $0.id == selected && $0.isEnabled })
             {
-                self.selectedChannelId = nil
+                selectedChannelId = nil
             }
         }
     }
@@ -40,8 +40,8 @@ public struct ContentView: View {
             Text("SieveBar")
                 .font(.headline)
 
-            if manager.hasAnyActiveJevChannel {
-                Text(manager.engineConfig.endpointMode == .proxy ? "Jev Proxy" : "Jev")
+            if sieveManager.hasAnyActiveJevChannel {
+                Text(sieveManager.engineConfig.endpointMode == .proxy ? "Jev: Proxy" : "Jev: Direct")
                     .font(.caption2)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -50,13 +50,13 @@ public struct ContentView: View {
                     .clipShape(Capsule())
             }
 
-            if manager.isRefreshing {
+            if sieveManager.isRefreshing {
                 ProgressView()
                     .scaleEffect(0.6)
                     .frame(width: 14, height: 14)
             }
 
-            if failedFeedCount > 0 || manager.jevLastError != nil {
+            if failedFeedCount > 0 || sieveManager.jevLastError != nil {
                 Button {
                     onManageSieves()
                 } label: {
@@ -65,25 +65,25 @@ public struct ContentView: View {
                         .imageScale(.small)
                 }
                 .buttonStyle(.plain)
-                .help(manager.jevLastError ?? "\(failedFeedCount) feed(s) failed to refresh")
+                .help(sieveManager.jevLastError ?? "\(failedFeedCount) feed(s) failed to refresh")
             }
 
             Spacer()
 
-            if let date = manager.lastRefreshed {
+            if let date = sieveManager.lastRefreshed {
                 Text(date.formatted(.relative(presentation: .named)))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
 
             Button {
-                Task { await manager.fetchAll() }
+                Task { await sieveManager.fetchAll() }
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .imageScale(.small)
             }
             .buttonStyle(.plain)
-            .disabled(manager.isRefreshing)
+            .disabled(sieveManager.isRefreshing)
             .help("Refresh now")
 
             Button {
@@ -93,23 +93,29 @@ public struct ContentView: View {
                     .imageScale(.small)
             }
             .buttonStyle(.plain)
-            .help("Manage channels, feeds & Jev Sieve")
+            .help("Manage channels & Jev Sieve")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
     }
 
-    private var channelStrip: some View {
+    private var channelFilterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                channelPill(title: "All", icon: nil, isSelected: selectedChannelId == nil) {
+                ChannelPill(
+                    title: "All",
+                    icon: "tray.2",
+                    count: countVisibleItems(for: nil),
+                    isSelected: selectedChannelId == nil
+                ) {
                     selectedChannelId = nil
                 }
 
                 ForEach(enabledChannels) { channel in
-                    channelPill(
+                    ChannelPill(
                         title: channel.name,
                         icon: channel.icon,
+                        count: countVisibleItems(for: channel.id),
                         isSelected: selectedChannelId == channel.id
                     ) {
                         selectedChannelId = channel.id
@@ -119,31 +125,7 @@ public struct ContentView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
         }
-    }
-
-    private func channelPill(
-        title: String,
-        icon: String?,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.caption2)
-                }
-                Text(title)
-                    .font(.caption)
-                    .fontWeight(isSelected ? .semibold : .regular)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(isSelected ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor).opacity(0.7))
-            .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
     }
 
     private var searchBar: some View {
@@ -164,7 +146,7 @@ public struct ContentView: View {
                 }
                 .buttonStyle(.plain)
             }
-            if sievedOutCount > 0 {
+            if sieveOutAvailable && sievedOutCount > 0 {
                 Button(showSievedOut ? "Hide \(sievedOutCount) sieved" : "+\(sievedOutCount) sieved") {
                     showSievedOut.toggle()
                 }
@@ -178,14 +160,14 @@ public struct ContentView: View {
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
     }
 
-    // MARK: - Derived Data
+    // MARK: - Computed Filtering
 
     private var enabledChannels: [SieveChannel] {
-        manager.channels.filter(\.isEnabled)
+        sieveManager.channels.filter(\.isEnabled)
     }
 
-    private var enabledChannelMap: [UUID: SieveChannel] {
-        Dictionary(uniqueKeysWithValues: enabledChannels.map { ($0.id, $0) })
+    private var channelMap: [UUID: SieveChannel] {
+        Dictionary(uniqueKeysWithValues: sieveManager.channels.map { ($0.id, $0) })
     }
 
     private var enabledFeedIds: Set<UUID> {
@@ -193,58 +175,69 @@ public struct ContentView: View {
     }
 
     private var failedFeedCount: Int {
-        let ids = enabledFeedIds
-        return manager.statuses.filter { ids.contains($0.key) && $0.value.lastError != nil }.count
+        let activeIds = enabledFeedIds
+        return sieveManager.statuses.filter { activeIds.contains($0.key) && $0.value.lastError != nil }.count
     }
 
-    private var channelScopedItems: [FeedItem] {
-        let channelMap = enabledChannelMap
-        let feedIds = enabledFeedIds
-        return manager.items.filter { item in
-            guard channelMap[item.channelId] != nil, feedIds.contains(item.feedId) else {
-                return false
-            }
-            if let selectedChannelId, item.channelId != selectedChannelId {
-                return false
-            }
-            return true
+    private var sieveOutAvailable: Bool {
+        if let selectedChannelId, let channel = channelMap[selectedChannelId] {
+            return sieveManager.isJevActive(for: channel)
         }
+        return sieveManager.hasAnyActiveJevChannel
     }
 
     private var sievedOutCount: Int {
-        let channelMap = enabledChannelMap
-        return channelScopedItems.filter { item in
-            guard let channel = channelMap[item.channelId], manager.isJevActive(for: channel) else {
-                return false
+        let activeFeedIds = enabledFeedIds
+        let map = channelMap
+        return sieveManager.items.filter { item in
+            guard activeFeedIds.contains(item.feedId) else { return false }
+            if let selectedChannelId, item.channelId != selectedChannelId { return false }
+            guard let channel = map[item.channelId], sieveManager.isJevActive(for: channel) else { return false }
+            return sieveManager.jevDecisions[item.id]?.passed == false
+        }.count
+    }
+
+    private func countVisibleItems(for channelId: UUID?) -> Int {
+        let activeFeedIds = enabledFeedIds
+        let map = channelMap
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return sieveManager.items.filter { item in
+            guard activeFeedIds.contains(item.feedId) else { return false }
+            if let channelId, item.channelId != channelId { return false }
+            if let channel = map[item.channelId], sieveManager.isJevActive(for: channel), !showSievedOut {
+                if let decision = sieveManager.jevDecisions[item.id], !decision.passed {
+                    return false
+                }
             }
-            return manager.jevDecisions[item.id]?.passed == false
+            guard !query.isEmpty else { return true }
+            return matchesQuery(item, query: query)
         }.count
     }
 
     private var visibleItems: [FeedItem] {
-        let channelMap = enabledChannelMap
+        let activeFeedIds = enabledFeedIds
+        let map = channelMap
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
-        let filtered = channelScopedItems.filter { item in
-            if let channel = channelMap[item.channelId],
-               manager.isJevActive(for: channel),
-               !showSievedOut,
-               let decision = manager.jevDecisions[item.id],
-               !decision.passed
-            {
-                return false
+        let filtered = sieveManager.items.filter { item in
+            guard activeFeedIds.contains(item.feedId) else { return false }
+            if let selectedChannelId, item.channelId != selectedChannelId { return false }
+            if let channel = map[item.channelId], sieveManager.isJevActive(for: channel), !showSievedOut {
+                if let decision = sieveManager.jevDecisions[item.id], !decision.passed {
+                    return false
+                }
             }
             guard !query.isEmpty else { return true }
-            return item.title.lowercased().contains(query)
-                || item.feedTitle.lowercased().contains(query)
-                || item.channelName.lowercased().contains(query)
-                || item.summary.lowercased().contains(query)
+            return matchesQuery(item, query: query)
         }
-
         return Array(filtered.prefix(80))
     }
 
-    // MARK: - List & Footer
+    private func matchesQuery(_ item: FeedItem, query: String) -> Bool {
+        item.title.lowercased().contains(query)
+            || item.feedTitle.lowercased().contains(query)
+            || item.channelName.lowercased().contains(query)
+            || item.summary.lowercased().contains(query)
+    }
 
     private var itemList: some View {
         Group {
@@ -254,12 +247,16 @@ public struct ContentView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(visibleItems) { item in
-                            let channel = enabledChannelMap[item.channelId]
-                            let decision = channel.flatMap { manager.isJevActive(for: $0) ? manager.jevDecisions[item.id] : nil }
-                            SieveItemRow(
+                            let decision: JevDecision? = {
+                                guard let channel = channelMap[item.channelId],
+                                      sieveManager.isJevActive(for: channel)
+                                else { return nil }
+                                return sieveManager.jevDecisions[item.id]
+                            }()
+                            ItemRow(
                                 item: item,
-                                decision: decision,
-                                showChannelBadge: selectedChannelId == nil
+                                showChannelBadge: selectedChannelId == nil,
+                                decision: decision
                             )
                             Divider()
                                 .padding(.leading, 12)
@@ -273,12 +270,12 @@ public struct ContentView: View {
 
     private var emptyState: some View {
         VStack(spacing: 10) {
-            if manager.isRefreshing {
+            if sieveManager.isRefreshing {
                 ProgressView("Loading feeds...")
             } else if enabledChannels.isEmpty || enabledFeedIds.isEmpty {
-                Text("No enabled channels or feeds configured.")
+                Text("No enabled feeds configured.")
                     .foregroundStyle(.secondary)
-                Button("Configure channels & feeds") { onManageSieves() }
+                Button("Manage Sieves") { onManageSieves() }
                     .buttonStyle(.link)
             } else if !searchText.isEmpty {
                 Text("No opportunities match \"\(searchText)\".")
@@ -286,17 +283,10 @@ public struct ContentView: View {
                 Button("Clear search") { searchText = "" }
                     .buttonStyle(.link)
             } else {
-                Text("No announcements passed the current filter.")
+                Text("No opportunities passed the current filter.")
                     .foregroundStyle(.secondary)
-                HStack(spacing: 12) {
-                    if sievedOutCount > 0 {
-                        Button("Show sieved (\(sievedOutCount))") {
-                            showSievedOut = true
-                        }
-                    }
-                    Button("Refresh") {
-                        Task { await manager.fetchAll() }
-                    }
+                Button("Refresh") {
+                    Task { await sieveManager.fetchAll() }
                 }
             }
         }
@@ -309,6 +299,13 @@ public struct ContentView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Spacer()
+            Button("Manage Sieves") { onManageSieves() }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("•")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
             Button("Quit") { NSApp.terminate(nil) }
                 .buttonStyle(.plain)
                 .font(.caption)
@@ -319,12 +316,41 @@ public struct ContentView: View {
     }
 }
 
-// MARK: - Item Row
+// MARK: - Subcomponents
 
-struct SieveItemRow: View {
+private struct ChannelPill: View {
+    let title: String
+    let icon: String
+    let count: Int
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .imageScale(.small)
+                Text(title)
+                    .font(.caption)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                Text("\(count)")
+                    .font(.caption2)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.9)) : AnyShapeStyle(.secondary))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(isSelected ? Color.accentColor : Color(nsColor: .controlColor).opacity(0.45))
+            .foregroundStyle(isSelected ? .white : .primary)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct ItemRow: View {
     let item: FeedItem
-    let decision: JevDecision?
     let showChannelBadge: Bool
+    let decision: JevDecision?
     @State private var isHovered = false
 
     var body: some View {
@@ -340,23 +366,19 @@ struct SieveItemRow: View {
 
                 HStack(spacing: 6) {
                     if showChannelBadge {
-                        HStack(spacing: 3) {
-                            Image(systemName: item.channelIcon)
-                            Text(item.channelName)
-                        }
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.secondary.opacity(0.12))
-                        .clipShape(Capsule())
+                        Label(item.channelName, systemImage: item.channelIcon)
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.12))
+                            .foregroundStyle(.secondary)
+                            .clipShape(Capsule())
+                            .lineLimit(1)
                     }
-
                     Text(item.feedTitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-
                     if let decision {
                         Text(decision.badgeText)
                             .font(.caption2)
@@ -366,9 +388,7 @@ struct SieveItemRow: View {
                             .foregroundStyle(decision.passed ? Color.green : Color.orange)
                             .clipShape(Capsule())
                     }
-
                     Spacer()
-
                     if let date = item.pubDate {
                         Text(date.formatted(.relative(presentation: .named)))
                             .font(.caption)

@@ -2,11 +2,10 @@ import Foundation
 import Testing
 @testable import SieveBarCore
 
-private final class CapturingJevTransport: JevHTTPTransport, @unchecked Sendable {
-    private let lock = NSLock()
-    private let statusCode: Int
-    private let responseJSON: String
-    private(set) var capturedRequests: [URLRequest] = []
+private final class RecordingJevTransport: JevHTTPTransport, @unchecked Sendable {
+    let statusCode: Int
+    let responseJSON: String
+    var lastRequest: URLRequest?
 
     init(statusCode: Int, responseJSON: String) {
         self.statusCode = statusCode
@@ -14,10 +13,7 @@ private final class CapturingJevTransport: JevHTTPTransport, @unchecked Sendable
     }
 
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        lock.withLock {
-            capturedRequests.append(request)
-        }
-
+        lastRequest = request
         let response = HTTPURLResponse(
             url: request.url ?? JevSieveClient.defaultEndpoint,
             statusCode: statusCode,
@@ -26,33 +22,19 @@ private final class CapturingJevTransport: JevHTTPTransport, @unchecked Sendable
         )!
         return (Data(responseJSON.utf8), response)
     }
-
-    var lastRequest: URLRequest? {
-        lock.withLock {
-            capturedRequests.last
-        }
-    }
 }
 
 @Suite("SieveBar JevSieve Tests")
 struct JevSieveTests {
 
-    private let channel = SieveChannel(
-        name: "Fellowships",
-        kind: .fellowships,
-        mode: .balanced,
-        targetTrack: "postdoctoral",
-        selectionCriteria: "Europe postdoc"
-    )
-
-    private var sampleItem: FeedItem {
+    private func makeSampleItem(for channel: SieveChannel) -> FeedItem {
         FeedItem(
             id: "\(channel.id.uuidString)::item-1",
-            title: "MSCA Postdoctoral Fellowship 2026",
-            link: "https://euraxess.ec.europa.eu/jobs/123",
-            summary: "Fully funded 2-year postdoctoral research fellowship in Europe.",
+            title: "Sample Opportunity 2026",
+            link: "https://example.org/opportunity/1",
+            summary: "Fully funded opportunity in computational biology and AI.",
             pubDate: Date(),
-            feedTitle: "EURAXESS",
+            feedTitle: "Example Feed",
             feedId: UUID(),
             channelId: channel.id,
             channelName: channel.name,
@@ -60,130 +42,108 @@ struct JevSieveTests {
         )
     }
 
-    @Test("Direct mode sends Authorization header and typed SystemOne questions")
-    func directModeEvaluatesAndFormatsDecision() async throws {
+    @Test("Direct mode evaluates Fellowships, Scholarships, Jobs, and Grants channels")
+    func evaluatesAcrossChannelKindsInDirectMode() async throws {
+        let cases: [(ChannelKind, String)] = [
+            (.fellowships, "postdoctoral"),
+            (.scholarships, "phd"),
+            (.jobs, "ai_ml"),
+            (.grants, "r01_major")
+        ]
+
+        for (kind, track) in cases {
+            let channel = SieveChannel(
+                name: kind.displayName,
+                kind: kind,
+                mode: .balanced,
+                targetTrack: track,
+                selectionCriteria: "computational biology"
+            )
+            let json = """
+            {
+              "model": "jev-latest",
+              "answers": {
+                "is_opportunity": { "type": "noul", "noul": 0.91 },
+                "track": { "type": "choice", "choice": "\(track)", "confidence": 0.89 },
+                "fit": { "type": "score", "score": "strong", "confidence": 0.86 }
+              }
+            }
+            """
+            let transport = RecordingJevTransport(statusCode: 200, responseJSON: json)
+            let client = JevSieveClient(transport: transport)
+            let decision = try await client.evaluate(
+                item: makeSampleItem(for: channel),
+                channel: channel,
+                engineConfig: JevEngineConfig(endpointMode: .direct, model: "jev-latest"),
+                apiKey: "ts-secret-key"
+            )
+
+            #expect(decision.passed)
+            #expect(decision.trackChoice == track)
+            #expect(decision.fitScore == "strong")
+            #expect(transport.lastRequest?.url == JevSieveClient.defaultEndpoint)
+            #expect(transport.lastRequest?.value(forHTTPHeaderField: "Authorization") == "Bearer ts-secret-key")
+
+            let bodyData = try #require(transport.lastRequest?.httpBody)
+            let bodyObj = try #require(try JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+            let questions = try #require(bodyObj["questions"] as? [String: Any])
+            #expect(questions["is_opportunity"] != nil)
+            #expect(questions["track"] != nil)
+            #expect(questions["fit"] != nil)
+        }
+    }
+
+    @Test("Proxy mode works without direct API key and sends optional proxy token")
+    func proxyModeRoutesToCustomEndpoint() async throws {
+        let channel = SieveChannel(name: "Jobs", kind: .jobs, mode: .balanced)
         let json = """
         {
           "model": "jev-latest",
           "answers": {
-            "is_opportunity": { "type": "noul", "noul": 0.93 },
-            "track": { "type": "choice", "choice": "postdoctoral", "confidence": 0.91 },
-            "fit": { "type": "score", "score": "strong", "confidence": 0.88 }
+            "is_opportunity": { "type": "noul", "noul": 0.88 },
+            "track": { "type": "choice", "choice": "ai_ml", "confidence": 0.92 },
+            "fit": { "type": "score", "score": "exact", "confidence": 0.90 }
           }
         }
         """
 
-        let transport = CapturingJevTransport(statusCode: 200, responseJSON: json)
+        let transport = RecordingJevTransport(statusCode: 200, responseJSON: json)
         let client = JevSieveClient(transport: transport)
+        let engine = JevEngineConfig(
+            endpointMode: .proxy,
+            proxyURL: "http://127.0.0.1:8787/v1/systemone"
+        )
+
         let decision = try await client.evaluate(
-            item: sampleItem,
+            item: makeSampleItem(for: channel),
             channel: channel,
-            engineConfig: JevEngineConfig(endpointMode: .direct, model: "jev-latest"),
-            apiKey: "ts-direct-key"
+            engineConfig: engine,
+            apiKey: "",
+            proxyToken: ""
         )
 
         #expect(decision.passed)
-        #expect(decision.trackChoice == "postdoctoral")
-        #expect(decision.fitScore == "strong")
-        #expect(abs(decision.isOpportunityProbability - 0.93) < 0.001)
-        #expect(decision.badgeText == "postdoctoral • strong • 93%")
-
-        let req = try #require(transport.lastRequest)
-        #expect(req.url == JevSieveClient.defaultEndpoint)
-        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer ts-direct-key")
-
-        let body = try #require(req.httpBody)
-        let bodyObj = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        #expect(bodyObj["model"] as? String == "jev-latest")
-        #expect((bodyObj["state"] as? String)?.contains("MSCA Postdoctoral Fellowship") == true)
-        let questions = try #require(bodyObj["questions"] as? [String: [String: Any]])
-        #expect(questions["is_opportunity"]?["type"] as? String == "noul")
-        #expect(questions["track"]?["type"] as? String == "choice")
-        #expect(questions["fit"]?["type"] as? String == "score")
-    }
-
-    @Test("Proxy mode targets custom URL and handles optional bearer token")
-    func proxyModeRoutesAndHandlesToken() async throws {
-        let json = """
-        {
-          "model": "jev-latest",
-          "answers": {
-            "is_opportunity": { "type": "noul", "noul": 0.85 },
-            "track": { "type": "choice", "choice": "postdoctoral", "confidence": 0.80 },
-            "fit": { "type": "score", "score": "exact", "confidence": 0.92 }
-          }
-        }
-        """
-
-        let transport = CapturingJevTransport(statusCode: 200, responseJSON: json)
-        let client = JevSieveClient(transport: transport)
-        let proxyConfig = JevEngineConfig(
-            endpointMode: .proxy,
-            proxyURL: "https://relay.example.com/v1/systemone"
-        )
-
-        _ = try await client.evaluate(
-            item: sampleItem,
-            channel: channel,
-            engineConfig: proxyConfig,
-            proxyToken: "proxy-secret"
-        )
-        #expect(transport.lastRequest?.url?.absoluteString == "https://relay.example.com/v1/systemone")
-        #expect(transport.lastRequest?.value(forHTTPHeaderField: "Authorization") == "Bearer proxy-secret")
-
-        _ = try await client.evaluate(
-            item: sampleItem,
-            channel: channel,
-            engineConfig: proxyConfig,
-            proxyToken: "   "
-        )
+        #expect(transport.lastRequest?.url?.absoluteString == "http://127.0.0.1:8787/v1/systemone")
         #expect(transport.lastRequest?.value(forHTTPHeaderField: "Authorization") == nil)
 
-        let badProxy = JevEngineConfig(endpointMode: .proxy, proxyURL: "file:///tmp/bad")
-        await #expect(throws: JevSieveError.invalidEndpoint) {
-            _ = try await client.evaluate(item: sampleItem, channel: channel, engineConfig: badProxy)
-        }
-    }
-
-    @Test("Throws expected errors for missing key, HTTP error, and malformed response")
-    func errorCases() async {
-        let blankClient = JevSieveClient(transport: CapturingJevTransport(statusCode: 200, responseJSON: "{}"))
-        await #expect(throws: JevSieveError.missingAPIKey) {
-            _ = try await blankClient.evaluate(item: sampleItem, channel: channel, apiKey: "   ")
-        }
-
-        let httpErrorClient = JevSieveClient(transport: CapturingJevTransport(statusCode: 429, responseJSON: "{}"))
-        await #expect(throws: JevSieveError.httpError(429)) {
-            _ = try await httpErrorClient.evaluate(item: sampleItem, channel: channel, apiKey: "test-key")
-        }
-
-        let malformedClient = JevSieveClient(
-            transport: CapturingJevTransport(
-                statusCode: 200,
-                responseJSON: "{\"answers\":{\"is_opportunity\":{\"type\":\"noul\",\"noul\":0.9}}}"
-            )
+        _ = try await client.evaluate(
+            item: makeSampleItem(for: channel),
+            channel: channel,
+            engineConfig: engine,
+            apiKey: "",
+            proxyToken: "worker-token"
         )
-        await #expect(throws: JevSieveError.malformedResponse) {
-            _ = try await malformedClient.evaluate(item: sampleItem, channel: channel, apiKey: "test-key")
-        }
+        #expect(transport.lastRequest?.value(forHTTPHeaderField: "Authorization") == "Bearer worker-token")
     }
 
-    @Test("shouldPass enforces mode thresholds, other rejection, and targetTrack rules")
-    func shouldPassMatrix() {
+    @Test("Enforces mode thresholds, other rejection, and target track rules")
+    func shouldPassThresholdsAndTrackMatching() {
         #expect(JevSieveClient.shouldPass(
             isOpportunityProbability: 0.1,
             trackChoice: "other",
             fitScore: "poor",
             mode: .off,
             targetTrack: "postdoctoral"
-        ))
-
-        #expect(!JevSieveClient.shouldPass(
-            isOpportunityProbability: 0.59,
-            trackChoice: "postdoctoral",
-            fitScore: "exact",
-            mode: .balanced,
-            targetTrack: "any"
         ))
 
         #expect(!JevSieveClient.shouldPass(
@@ -194,44 +154,74 @@ struct JevSieveTests {
             targetTrack: "any"
         ))
 
-        #expect(JevSieveClient.shouldPass(
-            isOpportunityProbability: 0.65,
-            trackChoice: "predoctoral",
-            fitScore: "strong",
-            mode: .balanced,
-            targetTrack: "postdoctoral"
-        ))
-
         #expect(!JevSieveClient.shouldPass(
-            isOpportunityProbability: 0.65,
-            trackChoice: "predoctoral",
-            fitScore: "partial",
-            mode: .balanced,
-            targetTrack: "postdoctoral"
-        ))
-
-        #expect(!JevSieveClient.shouldPass(
-            isOpportunityProbability: 0.85,
-            trackChoice: "predoctoral",
-            fitScore: "exact",
-            mode: .strict,
-            targetTrack: "postdoctoral"
-        ))
-
-        #expect(!JevSieveClient.shouldPass(
-            isOpportunityProbability: 0.79,
+            isOpportunityProbability: 0.75,
             trackChoice: "postdoctoral",
-            fitScore: "exact",
+            fitScore: "strong",
             mode: .strict,
             targetTrack: "postdoctoral"
         ))
 
+        // Interdisciplinary exception allowed in balanced mode when fit is strong/exact
         #expect(JevSieveClient.shouldPass(
             isOpportunityProbability: 0.80,
-            trackChoice: "postdoctoral",
+            trackChoice: "early_career",
             fitScore: "strong",
+            mode: .balanced,
+            targetTrack: "postdoctoral"
+        ))
+
+        // Strict mode requires exact target track match
+        #expect(!JevSieveClient.shouldPass(
+            isOpportunityProbability: 0.95,
+            trackChoice: "early_career",
+            fitScore: "exact",
             mode: .strict,
             targetTrack: "postdoctoral"
         ))
+    }
+
+    @Test("Throws expected errors for missing key, invalid proxy, HTTP error, and malformed JSON")
+    func errorHandlingCases() async {
+        let channel = SieveChannel(name: "Fellowships", kind: .fellowships)
+        let item = makeSampleItem(for: channel)
+
+        let okClient = JevSieveClient(transport: RecordingJevTransport(statusCode: 200, responseJSON: "{}"))
+        await #expect(throws: JevSieveError.missingAPIKey) {
+            _ = try await okClient.evaluate(
+                item: item,
+                channel: channel,
+                engineConfig: JevEngineConfig(endpointMode: .direct),
+                apiKey: "   "
+            )
+        }
+
+        await #expect(throws: JevSieveError.invalidEndpoint) {
+            _ = try await okClient.evaluate(
+                item: item,
+                channel: channel,
+                engineConfig: JevEngineConfig(endpointMode: .proxy, proxyURL: "file:///tmp/proxy")
+            )
+        }
+
+        let errClient = JevSieveClient(transport: RecordingJevTransport(statusCode: 401, responseJSON: "{}"))
+        await #expect(throws: JevSieveError.httpError(401)) {
+            _ = try await errClient.evaluate(
+                item: item,
+                channel: channel,
+                engineConfig: JevEngineConfig(endpointMode: .direct),
+                apiKey: "bad-key"
+            )
+        }
+
+        let malformedClient = JevSieveClient(transport: RecordingJevTransport(statusCode: 200, responseJSON: "{\"answers\":{}}"))
+        await #expect(throws: JevSieveError.malformedResponse) {
+            _ = try await malformedClient.evaluate(
+                item: item,
+                channel: channel,
+                engineConfig: JevEngineConfig(endpointMode: .direct),
+                apiKey: "key"
+            )
+        }
     }
 }

@@ -1,59 +1,51 @@
-const DEFAULT_UPSTREAM_URL = "https://api.typesafe.ai/v1/systemone";
-const MAX_BODY_BYTES = 65536;
+const UPSTREAM_URL = "https://api.typesafe.ai/v1/systemone";
+const MAX_BODY_BYTES = 64 * 1024;
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type",
-};
-
-function jsonResponse(body, status = 200) {
-  return new Response(JSON.stringify(body), {
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
     status,
-    headers: {
-      "Content-Type": "application/json",
-      ...CORS_HEADERS,
-    },
+    headers: { "Content-Type": "application/json; charset=utf-8" },
   });
 }
 
+function timingSafeEqual(a, b) {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
 export default {
-  async fetch(request, env = {}) {
+  async fetch(request, env) {
     const url = new URL(request.url);
-    const pathname = url.pathname;
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
-
-    if (request.method === "GET" && pathname === "/health") {
+    if (request.method === "GET" && url.pathname === "/health") {
       return jsonResponse({ ok: true, service: "sievebar-proxy" }, 200);
     }
 
-    const isSystemOneRoute = pathname === "/" || pathname === "/v1/systemone";
-    if (!isSystemOneRoute) {
+    if (request.method !== "POST" || url.pathname !== "/v1/systemone") {
       return jsonResponse({ error: "Not found" }, 404);
     }
 
-    if (request.method !== "POST") {
-      return jsonResponse({ error: "Method not allowed" }, 405);
-    }
-
-    const expectedToken = (env.PROXY_AUTH_TOKEN || "").trim();
-    if (expectedToken) {
-      const authHeader = request.headers.get("Authorization") || "";
-      if (authHeader !== `Bearer ${expectedToken}`) {
+    if (env.PROXY_AUTH_TOKEN) {
+      const auth = request.headers.get("Authorization") || "";
+      const expected = `Bearer ${env.PROXY_AUTH_TOKEN}`;
+      if (!timingSafeEqual(auth, expected)) {
         return jsonResponse({ error: "Unauthorized" }, 401);
       }
     }
 
-    const apiKey = (env.TYPESAFE_API_KEY || "").trim();
-    if (!apiKey) {
-      return jsonResponse({ error: "TYPESAFE_API_KEY is not configured" }, 500);
+    if (!env.TYPESAFE_API_KEY) {
+      return jsonResponse({ error: "Upstream API key is not configured" }, 500);
     }
 
     const rawBody = await request.text();
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+    if (new TextEncoder().encode(rawBody).length > MAX_BODY_BYTES) {
       return jsonResponse({ error: "Payload too large" }, 413);
     }
 
@@ -61,45 +53,27 @@ export default {
     try {
       parsed = JSON.parse(rawBody);
     } catch {
-      return jsonResponse({ error: "Invalid JSON body" }, 400);
+      return jsonResponse({ error: "Invalid JSON" }, 400);
     }
 
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      typeof parsed.state !== "string" ||
-      !parsed.questions ||
-      typeof parsed.questions !== "object" ||
-      Array.isArray(parsed.questions)
-    ) {
-      return jsonResponse(
-        { error: "Request must include string 'state' and object 'questions'" },
-        400
-      );
+    if (!parsed || typeof parsed.state !== "string" || !parsed.questions || typeof parsed.questions !== "object") {
+      return jsonResponse({ error: "Missing required fields: state, questions" }, 400);
     }
 
-    const upstreamURL = (env.TYPESAFE_UPSTREAM_URL || DEFAULT_UPSTREAM_URL).trim();
-    const upstreamPayload = {
-      model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : "jev-latest",
-      state: parsed.state,
-      questions: parsed.questions,
-    };
-
-    const upstreamResponse = await fetch(upstreamURL, {
+    const upstreamResp = await fetch(UPSTREAM_URL, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${env.TYPESAFE_API_KEY}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(upstreamPayload),
+      body: JSON.stringify(parsed),
     });
 
-    const responseText = await upstreamResponse.text();
-    return new Response(responseText, {
-      status: upstreamResponse.status,
+    const upstreamText = await upstreamResp.text();
+    return new Response(upstreamText, {
+      status: upstreamResp.status,
       headers: {
-        "Content-Type": "application/json",
-        ...CORS_HEADERS,
+        "Content-Type": upstreamResp.headers.get("Content-Type") || "application/json; charset=utf-8",
       },
     });
   },
