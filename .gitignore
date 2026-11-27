@@ -13,3 +13,5 @@ xcuserdata/
 proxy/.wrangler/
 proxy/.dev.vars
 proxy/node_modules/
+proxy/.env
+proxy/.env.local

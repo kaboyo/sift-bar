@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to **SieveBar** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-11-27
+
+### Added
+- Unified multi-channel macOS 13+ menu bar app (`Fellowships`, `Scholarships`, `Jobs`, `Grants`, and custom channels).
+- Channel-scoped RSS 2.0 and Atom parser with HTML entity decoding, CDATA support, XXE protection, and RFC 2822 / ISO-8601 date parsing.
+- Per-channel **Jev Sieve** integration (`POST /v1/systemone`) supporting `noul`, `choice`, and `score` primitives, `off`/`balanced`/`strict` modes, custom prompts, and target tracks.
+- **Direct** and **Custom Proxy** engine modes with macOS Keychain storage (`com.local.sievebar.typesafe`) and environment variable fallbacks.
+- Zero-dependency TypeSafe AI relay in `proxy/` (`server.mjs` for Node.js, `worker.js` for Cloudflare Workers) with `/health`, optional `PROXY_AUTH_TOKEN`, and 64 KB request limit.
+- Swift Testing unit test suites (`RSSParserTests`, `JevSieveTests`, `SieveManagerTests`) using mocked transports and isolated temporary storage.
+- GitHub Actions CI (`ci.yml`), DMG release workflow (`release.yml`), and repository documentation (`README.md`, `SECURITY.md`).
