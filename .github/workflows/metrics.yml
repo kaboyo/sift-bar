@@ -1,0 +1,28 @@
+name: Daily Metrics
+
+on:
+  schedule:
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  snapshot:
+    name: Snapshot Repo & Adoption Metrics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate weekly/daily metrics snapshot
+        env:
+          GH_TOKEN: ${{ secrets.METRICS_TOKEN || github.token }}
+        run: |
+          bash scripts/monitor_metrics.sh "${{ github.repository }}" | tee metrics-snapshot.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload metrics snapshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics-snapshot
+          path: metrics-snapshot.md
+          retention-days: 30

@@ -178,4 +178,52 @@ struct SieveManagerTests {
         manager.updateChannel(channel, clearCache: true)
         #expect(manager.jevDecisions.isEmpty)
     }
+
+    @Test("LaunchAtLoginController toggles registration and reports status")
+    func launchAtLoginControllerTogglesStatus() throws {
+        final class MockLaunchBackend: LaunchAtLoginBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var currentStatus: LaunchAtLoginStatus = .notRegistered
+            var shouldThrow = false
+
+            var status: LaunchAtLoginStatus {
+                lock.withLock { currentStatus }
+            }
+
+            func register() throws {
+                if shouldThrow {
+                    throw NSError(domain: "LaunchTest", code: 1, userInfo: [NSLocalizedDescriptionKey: "Denied"])
+                }
+                lock.withLock { currentStatus = .enabled }
+            }
+
+            func unregister() throws {
+                if shouldThrow {
+                    throw NSError(domain: "LaunchTest", code: 2, userInfo: [NSLocalizedDescriptionKey: "Denied"])
+                }
+                lock.withLock { currentStatus = .notRegistered }
+            }
+
+            func openSystemSettings() {}
+        }
+
+        let backend = MockLaunchBackend()
+        let controller = LaunchAtLoginController(backend: backend)
+
+        #expect(controller.status == .notRegistered)
+        #expect(!controller.isEnabled)
+
+        let enabledStatus = try controller.setEnabled(true)
+        #expect(enabledStatus == .enabled)
+        #expect(controller.isEnabled)
+
+        let disabledStatus = try controller.setEnabled(false)
+        #expect(disabledStatus == .notRegistered)
+        #expect(!controller.isEnabled)
+
+        backend.shouldThrow = true
+        #expect(throws: NSError.self) {
+            _ = try controller.setEnabled(true)
+        }
+    }
 }

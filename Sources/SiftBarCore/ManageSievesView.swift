@@ -38,6 +38,11 @@ public struct ManageSievesView: View {
     @State private var proxyTokenInput = ""
     @State private var engineSavedNotice = false
 
+    // Launch at Login
+    @State private var launchAtLogin = false
+    @State private var launchAtLoginStatus: LaunchAtLoginStatus = .notRegistered
+    @State private var launchAtLoginError: String?
+
     public init() {}
 
     public var body: some View {
@@ -64,14 +69,63 @@ public struct ManageSievesView: View {
             case .engine:
                 engineAndProxyTab
             }
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Toggle("Launch SiftBar at login", isOn: Binding(
+                    get: { launchAtLogin },
+                    set: { newValue in
+                        do {
+                            let updated = try LaunchAtLoginController.shared.setEnabled(newValue)
+                            launchAtLoginStatus = updated
+                            launchAtLogin = (updated == .enabled)
+                            launchAtLoginError = nil
+                        } catch {
+                            launchAtLoginStatus = LaunchAtLoginController.shared.status
+                            launchAtLogin = (launchAtLoginStatus == .enabled)
+                            launchAtLoginError = error.localizedDescription
+                        }
+                    }
+                ))
+                .toggleStyle(.checkbox)
+
+                if launchAtLoginStatus == .requiresApproval {
+                    Text("Approve in System Settings")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Button("Open Login Items") {
+                        LaunchAtLoginController.shared.openSystemSettings()
+                    }
+                    .font(.caption)
+                    .buttonStyle(.link)
+                } else if let launchAtLoginError {
+                    Text(launchAtLoginError)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Text("Auto-refreshes every 30 min")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
         }
-        .frame(width: 640, height: 640)
+        .frame(width: 640, height: 660)
         .onAppear {
             syncEngineInputs()
             if selectedChannelId == nil {
                 selectedChannelId = sieveManager.channels.first?.id
             }
             syncChannelInputs()
+            let currentStatus = LaunchAtLoginController.shared.status
+            launchAtLoginStatus = currentStatus
+            launchAtLogin = (currentStatus == .enabled)
         }
         .onChange(of: selectedChannelId) { _ in
             channelSavedNotice = false

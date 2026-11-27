@@ -19,8 +19,8 @@ if ! command -v gh >/dev/null 2>&1; then
     exit 1
 fi
 
-if ! gh auth status >/dev/null 2>&1; then
-    echo "Error: gh is not authenticated. Run: gh auth login" >&2
+if [[ -z "${GH_TOKEN:-}" ]] && ! gh auth status >/dev/null 2>&1; then
+    echo "Error: gh is not authenticated. Run: gh auth login or set GH_TOKEN" >&2
     exit 1
 fi
 
@@ -67,8 +67,14 @@ print(f"- **Stars**: {repo.get('stargazers_count', 0)} | **Forks**: {repo.get('f
 print(f"- **Default Branch**: `{repo.get('default_branch', 'main')}`\n")
 
 print("## 14-Day GitHub Traffic")
-print(f"- **Views**: {views.get('count', 0)} total / {views.get('uniques', 0)} unique")
-print(f"- **Clones**: {clones.get('count', 0)} total / {clones.get('uniques', 0)} unique")
+if "count" in views:
+    print(f"- **Views**: {views.get('count', 0)} total / {views.get('uniques', 0)} unique")
+else:
+    print("- **Views**: _(set `METRICS_TOKEN` secret with `repo` scope for traffic stats)_")
+if "count" in clones:
+    print(f"- **Clones**: {clones.get('count', 0)} total / {clones.get('uniques', 0)} unique")
+else:
+    print("- **Clones**: _(set `METRICS_TOKEN` secret with `repo` scope for traffic stats)_")
 if isinstance(referrers, list) and referrers:
     print("- **Top Referrers**:")
     for ref in referrers[:5]:
