@@ -1,8 +1,8 @@
 import Foundation
 import Testing
-@testable import SieveBarCore
+@testable import SiftBarCore
 
-@Suite("SieveBar RSS & Filter Tests")
+@Suite("SiftBar RSS & Filter Tests")
 struct RSSParserTests {
 
     @Test("Parses RSS 2.0 with CDATA and HTML entities")
@@ -108,5 +108,15 @@ struct RSSParserTests {
 
         let parsed = RSSParser().parse(data: Data(xml.utf8))
         #expect(!parsed.items.contains(where: { $0.title.contains("root:") }))
+    }
+
+    @Test("All channel presets (including custom mention presets) use valid HTTP(S) URLs")
+    func channelPresetsUseValidHTTPURLs() {
+        #expect(!ChannelKind.custom.presets.isEmpty)
+        for kind in ChannelKind.allCases {
+            for preset in kind.presets {
+                #expect(validatedHTTPURL(preset.url) != nil)
+            }
+        }
     }
 }

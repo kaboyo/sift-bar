@@ -1,4 +1,4 @@
-# SieveBar
+# SiftBar
 
 A unified macOS 13+ menu bar app that monitors RSS and Atom feeds across **Fellowships**, **Scholarships**, **Remote & AI Jobs**, **Research Grants**, and custom channels—with optional **Jev (TypeSafe AI) Sieve** decision filtering and an optional zero-dependency **proxy relay**.
 
@@ -23,7 +23,7 @@ flowchart LR
 
 - **Multi-channel menu bar popover (`460 × 580`)**: Filter opportunities by channel (`All`, `Fellowships`, `Scholarships`, `Jobs`, `Grants`, or custom channels) and live text search.
 - **Per-channel Jev Sieve (`POST /v1/systemone`)**: Uses TypeSafe's `noul` (`is_opportunity`), `choice` (`track`), and `score` (`fit`) primitives with customizable prompts, tracks, selection criteria, and **Balanced (≥ 60%)** / **Strict (≥ 80%)** / **Off** thresholds.
-- **Direct or Proxy Engine**: Connect directly to `https://api.typesafe.ai/v1/systemone` via macOS Keychain, or point SieveBar at the included `proxy/` relay (`server.mjs` locally or `worker.js` on Cloudflare Workers) so your API key stays off client devices.
+- **Direct or Proxy Engine**: Connect directly to `https://api.typesafe.ai/v1/systemone` via macOS Keychain, or point SiftBar at the included `proxy/` relay (`server.mjs` locally or `worker.js` on Cloudflare Workers) so your API key stays off client devices.
 - **Native desktop notifications**: Builds a silent baseline on first launch and alerts when new matching opportunities arrive; clicking a single-item alert opens it in your browser.
 - **Hardened parsing & links**: Disables XML external entity resolution (`shouldResolveExternalEntities = false`) and permits only `http://` and `https://` URLs.
 
@@ -46,12 +46,12 @@ Requires macOS 13+ and Xcode Command Line Tools (`xcode-select --install`).
 # Run unit tests (Swift Testing)
 bash test.sh
 
-# Build signed SieveBar.app bundle
+# Build signed SiftBar.app bundle
 bash build.sh
 
 # Install to /Applications and launch
-rm -rf /Applications/SieveBar.app && cp -R SieveBar.app /Applications/SieveBar.app
-open /Applications/SieveBar.app
+rm -rf /Applications/SiftBar.app && cp -R SiftBar.app /Applications/SiftBar.app
+open /Applications/SiftBar.app
 
 # Package a distributable DMG
 bash package.sh 1.0.0
@@ -62,7 +62,7 @@ bash package.sh 1.0.0
 ### Direct Mode
 1. Open the menu bar icon → **Manage Sieves → Jev Engine & Proxy**.
 2. Keep **Endpoint Mode** set to **Direct (TypeSafe API)**.
-3. Enter your `TYPESAFE_API_KEY` (stored in macOS Keychain under `com.local.sievebar.typesafe`, with `TYPESAFE_API_KEY` environment variable fallback) and click **Save & Re-sieve**.
+3. Enter your `TYPESAFE_API_KEY` (stored in macOS Keychain under `com.local.siftbar.typesafe`, with `TYPESAFE_API_KEY` environment variable fallback) and click **Save & Re-sieve**.
 
 ### Proxy Mode
 See [proxy/README.md](proxy/README.md) and [proxy/.env.example](proxy/.env.example) for running locally (`node proxy/server.mjs`) or deploying to Cloudflare Workers (`proxy/worker.js`). Then switch **Endpoint Mode** to **Custom Proxy** and enter your proxy URL (e.g. `http://127.0.0.1:8787/v1/systemone`) and optional Bearer token.
@@ -70,12 +70,12 @@ See [proxy/README.md](proxy/README.md) and [proxy/.env.example](proxy/.env.examp
 ## Repository Structure
 
 ```text
-sieve-bar/
+sift-bar/
 ├── .github/workflows/       # CI (macOS Swift tests + proxy smoke check) & DMG release
 ├── Sources/
-│   ├── SieveBarCore/        # Models, RSSParser, JevSieve, SieveManager, SwiftUI views
-│   └── SieveBar/            # @main menu bar app & AppDelegate
-├── Tests/SieveBarTests/     # Swift Testing suites (RSSParser, JevSieve, SieveManager)
+│   ├── SiftBarCore/         # Models, RSSParser, JevSieve, SieveManager, SwiftUI views
+│   └── SiftBar/             # @main menu bar app & AppDelegate
+├── Tests/SiftBarTests/      # Swift Testing suites (RSSParser, JevSieve, SieveManager)
 ├── proxy/                   # Zero-dependency Node.js & Cloudflare Worker relay
 ├── build.sh / test.sh / package.sh / make_icon.swift
 ├── CHANGELOG.md / SECURITY.md / CLAUDE.md / LICENSE

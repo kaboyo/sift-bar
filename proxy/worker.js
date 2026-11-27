@@ -25,7 +25,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/health") {
-      return jsonResponse({ ok: true, service: "sievebar-proxy" }, 200);
+      return jsonResponse({ ok: true, service: "siftbar-proxy" }, 200);
     }
 
     if (request.method !== "POST" || url.pathname !== "/v1/systemone") {

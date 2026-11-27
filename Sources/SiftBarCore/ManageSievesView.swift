@@ -43,7 +43,7 @@ public struct ManageSievesView: View {
     public var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("SieveBar Settings")
+                Text("SiftBar Settings")
                     .font(.headline)
                 Spacer()
                 Picker("", selection: $activeTab) {

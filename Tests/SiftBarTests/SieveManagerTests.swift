@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import SieveBarCore
+@testable import SiftBarCore
 
 private struct MockFeedTransport: FeedHTTPTransport {
     let feedsByURL: [String: String]
@@ -57,14 +57,14 @@ private struct MockDecisionTransport: JevHTTPTransport {
     }
 }
 
-@Suite("SieveBar Manager Tests")
+@Suite("SiftBar Manager Tests")
 struct SieveManagerTests {
 
     private func makeIsolatedStorage() -> (suiteName: String, defaults: UserDefaults, tempDir: URL) {
-        let suiteName = "SieveBarTests.\(UUID().uuidString)"
+        let suiteName = "SiftBarTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SieveBarTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("SiftBarTests-\(UUID().uuidString)", isDirectory: true)
         return (suiteName, defaults, tempDir)
     }
 

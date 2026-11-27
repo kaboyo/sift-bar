@@ -268,7 +268,25 @@ public enum ChannelKind: String, Codable, CaseIterable, Identifiable, Sendable {
                 )
             ]
         case .custom:
-            return []
+            return [
+                FeedPreset(
+                    title: "Hacker News Mentions (SiftBar)",
+                    url: "https://hnrss.org/newest?q=SiftBar"
+                ),
+                FeedPreset(
+                    title: "Reddit Mentions (SiftBar)",
+                    url: "https://www.reddit.com/search.rss?q=SiftBar&sort=new"
+                ),
+                FeedPreset(
+                    title: "Google News Mentions (SiftBar)",
+                    url: "https://news.google.com/rss/search?q=%22SiftBar%22+macOS+OR+GitHub&hl=en-US&gl=US&ceid=US:en"
+                ),
+                FeedPreset(
+                    title: "Product Hunt (New Launches)",
+                    url: "https://www.producthunt.com/feed",
+                    includeKeywords: "SiftBar, menu bar, macOS, fellowship, scholarship, grant"
+                )
+            ]
         }
     }
 }

@@ -45,7 +45,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
 
     if (req.method === "GET" && url.pathname === "/health") {
-      return sendJSON(res, 200, { ok: true, service: "sievebar-proxy" });
+      return sendJSON(res, 200, { ok: true, service: "siftbar-proxy" });
     }
 
     if (req.method !== "POST" || url.pathname !== "/v1/systemone") {
@@ -109,5 +109,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`SieveBar proxy listening on http://${HOST}:${PORT}`);
+  console.log(`SiftBar proxy listening on http://${HOST}:${PORT}`);
 });

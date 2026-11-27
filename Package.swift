@@ -2,22 +2,22 @@
 import PackageDescription
 
 let package = Package(
-    name: "SieveBar",
+    name: "SiftBar",
     platforms: [.macOS(.v13)],
     targets: [
         .target(
-            name: "SieveBarCore",
-            path: "Sources/SieveBarCore"
+            name: "SiftBarCore",
+            path: "Sources/SiftBarCore"
         ),
         .executableTarget(
-            name: "SieveBar",
-            dependencies: ["SieveBarCore"],
-            path: "Sources/SieveBar"
+            name: "SiftBar",
+            dependencies: ["SiftBarCore"],
+            path: "Sources/SiftBar"
         ),
         .testTarget(
-            name: "SieveBarTests",
-            dependencies: ["SieveBarCore"],
-            path: "Tests/SieveBarTests"
+            name: "SiftBarTests",
+            dependencies: ["SiftBarCore"],
+            path: "Tests/SiftBarTests"
         )
     ]
 )

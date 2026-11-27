@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-APP_NAME="SieveBar"
+APP_NAME="SiftBar"
 VERSION="${1:-$(cat VERSION)}"
 DMG_NAME="${APP_NAME}-${VERSION}.dmg"
 STAGING="dist-staging"

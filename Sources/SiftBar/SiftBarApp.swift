@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct SieveBarApp: App {
+struct SiftBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     var body: some Scene {

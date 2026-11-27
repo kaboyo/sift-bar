@@ -33,7 +33,7 @@ public struct SievePersistedConfig: Codable, Equatable, Sendable {
 public final class SieveManager: ObservableObject {
     public static let shared = SieveManager()
 
-    public static let keychainService = "com.local.sievebar.typesafe"
+    public static let keychainService = "com.local.siftbar.typesafe"
     public static let apiKeyAccount = "TYPESAFE_API_KEY"
     public static let proxyTokenAccount = "PROXY_TOKEN"
 
@@ -89,7 +89,7 @@ public final class SieveManager: ObservableObject {
     public static func defaultStorageDirectory() -> URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        return appSupport.appendingPathComponent("com.local.sievebar", isDirectory: true)
+        return appSupport.appendingPathComponent("com.local.siftbar", isDirectory: true)
     }
 
     @Published public var channels: [SieveChannel] = []
@@ -152,7 +152,7 @@ public final class SieveManager: ObservableObject {
 
     public var currentProxyToken: String {
         if !cachedProxyToken.isEmpty { return cachedProxyToken }
-        return ProcessInfo.processInfo.environment["SIEVEBAR_PROXY_TOKEN"] ?? ""
+        return ProcessInfo.processInfo.environment["SIFTBAR_PROXY_TOKEN"] ?? ""
     }
 
     public var hasAPIKey: Bool {
@@ -457,7 +457,7 @@ public final class SieveManager: ObservableObject {
         do {
             var request = URLRequest(url: url)
             request.timeoutInterval = 20
-            request.setValue("SieveBar/1.0 (+https://github.com)", forHTTPHeaderField: "User-Agent")
+            request.setValue("SiftBar/1.0 (+https://github.com)", forHTTPHeaderField: "User-Agent")
             request.setValue("application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
 
             let (data, response) = try await transport.fetch(request)

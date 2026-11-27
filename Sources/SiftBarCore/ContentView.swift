@@ -37,7 +37,7 @@ public struct ContentView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("SieveBar")
+            Text("SiftBar")
                 .font(.headline)
 
             if sieveManager.hasAnyActiveJevChannel {

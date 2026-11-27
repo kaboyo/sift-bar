@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import SieveBarCore
+@testable import SiftBarCore
 
 private final class RecordingJevTransport: JevHTTPTransport, @unchecked Sendable {
     let statusCode: Int
@@ -24,7 +24,7 @@ private final class RecordingJevTransport: JevHTTPTransport, @unchecked Sendable
     }
 }
 
-@Suite("SieveBar JevSieve Tests")
+@Suite("SiftBar JevSieve Tests")
 struct JevSieveTests {
 
     private func makeSampleItem(for channel: SieveChannel) -> FeedItem {

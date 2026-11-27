@@ -1,5 +1,5 @@
 import AppKit
-import SieveBarCore
+import SiftBarCore
 import SwiftUI
 import UserNotifications
 
@@ -35,10 +35,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotifi
         guard let button = statusItem.button else { return }
         button.image = NSImage(
             systemSymbolName: "line.3.horizontal.decrease.circle",
-            accessibilityDescription: "SieveBar"
+            accessibilityDescription: "SiftBar"
         ) ?? NSImage(
             systemSymbolName: "line.3.horizontal.decrease",
-            accessibilityDescription: "SieveBar"
+            accessibilityDescription: "SiftBar"
         )
         button.action = #selector(togglePopover)
         button.target = self
@@ -85,7 +85,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotifi
             let view = ManageSievesView().environmentObject(sieveManager)
             let controller = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: controller)
-            window.title = "SieveBar — Manage Channels & Jev Sieve"
+            window.title = "SiftBar — Manage Channels & Jev Sieve"
             window.styleMask = [.titled, .closable, .resizable]
             window.setContentSize(NSSize(width: 640, height: 640))
             window.center()

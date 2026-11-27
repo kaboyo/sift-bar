@@ -1,8 +1,8 @@
 #!/bin/bash
 set -e
 
-APP_NAME="SieveBar"
-BUNDLE_ID="com.local.sievebar"
+APP_NAME="SiftBar"
+BUNDLE_ID="com.local.siftbar"
 MIN_OS="13.0"
 VERSION="$(cat VERSION)"
 
