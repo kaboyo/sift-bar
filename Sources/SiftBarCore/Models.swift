@@ -244,8 +244,12 @@ public enum ChannelKind: String, Codable, CaseIterable, Identifiable, Sendable {
                     url: "https://weworkremotely.com/categories/remote-programming-jobs.rss"
                 ),
                 FeedPreset(
-                    title: "Remotive — AI & ML",
-                    url: "https://remotive.com/remote-jobs/artificial-intelligence/feed"
+                    title: "We Work Remotely — DevOps & Sysadmin",
+                    url: "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss"
+                ),
+                FeedPreset(
+                    title: "Jobicy — Data Science & AI",
+                    url: "https://jobicy.com/?feed=job_feed&job_categories=data-science"
                 ),
                 FeedPreset(
                     title: "Remotive — All Remote Jobs",
@@ -255,8 +259,8 @@ public enum ChannelKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .grants:
             return [
                 FeedPreset(
-                    title: "NIH Funding Opportunities",
-                    url: "https://grants.nih.gov/grants/guide/newsfeed/fundingopps.xml"
+                    title: "UKRI Funding Opportunities",
+                    url: "https://www.ukri.org/opportunity/feed/"
                 ),
                 FeedPreset(
                     title: "NSF Funding Announcements",
@@ -274,17 +278,18 @@ public enum ChannelKind: String, Codable, CaseIterable, Identifiable, Sendable {
                     url: "https://hnrss.org/newest?q=SiftBar"
                 ),
                 FeedPreset(
-                    title: "Reddit Mentions (SiftBar)",
-                    url: "https://www.reddit.com/search.rss?q=SiftBar&sort=new"
-                ),
-                FeedPreset(
                     title: "Google News Mentions (SiftBar)",
-                    url: "https://news.google.com/rss/search?q=%22SiftBar%22+macOS+OR+GitHub&hl=en-US&gl=US&ceid=US:en"
+                    url: "https://news.google.com/rss/search?q=SiftBar+macOS&hl=en-US&gl=US&ceid=US:en"
                 ),
                 FeedPreset(
                     title: "Product Hunt (New Launches)",
                     url: "https://www.producthunt.com/feed",
                     includeKeywords: "SiftBar, menu bar, macOS, fellowship, scholarship, grant"
+                ),
+                FeedPreset(
+                    title: "Lobsters (macOS)",
+                    url: "https://lobste.rs/t/mac.rss",
+                    includeKeywords: "SiftBar, menu bar, RSS, macOS"
                 )
             ]
         }

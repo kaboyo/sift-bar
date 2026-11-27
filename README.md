@@ -33,8 +33,8 @@ flowchart LR
 |---------|---------------|
 | **Fellowships** | ProFellow, Opportunity Desk — Fellowships, Opportunities For Africans — Fellowships, EURAXESS Research & MSCA |
 | **Scholarships** | Scholars4Dev, Opportunities For Africans — Scholarships, IOScholarships, Opportunities Corners |
-| **Remote & AI Jobs** | Himalayas Remote Jobs, We Work Remotely — Programming, Remotive — AI & ML, Remotive — All Remote Jobs |
-| **Research Grants** | NIH Funding Opportunities, NSF Funding Announcements |
+| **Remote & AI Jobs** | Himalayas Remote Jobs, We Work Remotely — Programming, Jobicy — Data Science & AI, Remotive — All Remote Jobs |
+| **Research Grants** | UKRI Funding Opportunities, NSF Funding Announcements, NSF Upcoming Due Dates |
 
 Additional one-click presets (including Google News scholarship/fellowship queries and NSF/NIH filtered feeds) are built into **Manage Sieves → Channels & Feeds → Add Preset...**.
 

@@ -52,9 +52,9 @@ SiftBar intentionally avoids telemetry inside the macOS binary. Monitor product 
 4. **Dogfooding Inside SiftBar ("Product Mentions" Presets)**
    Create a custom channel in SiftBar (**Manage Sieves → + → Custom**) and add the built-in **Add Preset...** feeds:
    - **Hacker News Mentions (SiftBar)**
-   - **Reddit Mentions (SiftBar)**
    - **Google News Mentions (SiftBar)**
    - **Product Hunt (New Launches)**
+   - **Lobsters (macOS)**
 
 ---
 

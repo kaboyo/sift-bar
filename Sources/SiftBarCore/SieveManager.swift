@@ -70,7 +70,7 @@ public final class SieveManager: ObservableObject {
             feeds: [
                 Feed(title: "Himalayas Remote Jobs", url: "https://himalayas.app/jobs/rss"),
                 Feed(title: "We Work Remotely — Programming", url: "https://weworkremotely.com/categories/remote-programming-jobs.rss"),
-                Feed(title: "Remotive — AI & ML", url: "https://remotive.com/remote-jobs/artificial-intelligence/feed"),
+                Feed(title: "Jobicy — Data Science & AI", url: "https://jobicy.com/?feed=job_feed&job_categories=data-science"),
                 Feed(title: "Remotive — All Remote Jobs", url: "https://remotive.com/remote-jobs/feed")
             ]
         ),
@@ -80,8 +80,9 @@ public final class SieveManager: ObservableObject {
             icon: "building.columns",
             kind: .grants,
             feeds: [
-                Feed(title: "NIH Funding Opportunities", url: "https://grants.nih.gov/grants/guide/newsfeed/fundingopps.xml"),
-                Feed(title: "NSF Funding Announcements", url: "https://www.nsf.gov/rss/rss_www_funding_pgm_annc_inf.xml")
+                Feed(title: "UKRI Funding Opportunities", url: "https://www.ukri.org/opportunity/feed/"),
+                Feed(title: "NSF Funding Announcements", url: "https://www.nsf.gov/rss/rss_www_funding_pgm_annc_inf.xml"),
+                Feed(title: "NSF Upcoming Due Dates", url: "https://www.nsf.gov/rss/rss_www_funding-upcoming/rss.xml")
             ]
         )
     ]
@@ -457,7 +458,7 @@ public final class SieveManager: ObservableObject {
         do {
             var request = URLRequest(url: url)
             request.timeoutInterval = 20
-            request.setValue("SiftBar/1.0 (+https://github.com)", forHTTPHeaderField: "User-Agent")
+            request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15 SiftBar/1.0", forHTTPHeaderField: "User-Agent")
             request.setValue("application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
 
             let (data, response) = try await transport.fetch(request)
