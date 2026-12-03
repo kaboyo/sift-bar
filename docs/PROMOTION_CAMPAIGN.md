@@ -42,7 +42,7 @@ SiftBar intentionally avoids telemetry inside the macOS binary. Monitor product 
 1. **GitHub Traffic, Releases & CI (`scripts/monitor_metrics.sh`)**
    Run weekly:
    ```bash
-   bash scripts/monitor_metrics.sh kaboyo/sieve-bar
+   bash scripts/monitor_metrics.sh kaboyo/sift-bar
    ```
    Tracks stars, forks, open issues, 14-day views & clones, top referrers, `SiftBar-*.dmg` download counts, and GitHub Actions CI health.
 2. **Cookieless Landing Page Analytics**

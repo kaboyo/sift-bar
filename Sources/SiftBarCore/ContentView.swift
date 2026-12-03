@@ -3,6 +3,7 @@ import SwiftUI
 public struct ContentView: View {
     @EnvironmentObject var sieveManager: SieveManager
     @State private var selectedChannelId: UUID? = nil
+    @State private var showSavedOnly = false
     @State private var searchText = ""
     @State private var showSievedOut = false
     let onManageSieves: () -> Void
@@ -106,9 +107,22 @@ public struct ContentView: View {
                     title: "All",
                     icon: "tray.2",
                     count: countVisibleItems(for: nil),
-                    isSelected: selectedChannelId == nil
+                    isSelected: !showSavedOnly && selectedChannelId == nil
                 ) {
+                    showSavedOnly = false
                     selectedChannelId = nil
+                }
+
+                if savedVisibleCount > 0 || showSavedOnly {
+                    ChannelPill(
+                        title: "Saved",
+                        icon: "star.fill",
+                        count: savedVisibleCount,
+                        isSelected: showSavedOnly
+                    ) {
+                        showSavedOnly = true
+                        selectedChannelId = nil
+                    }
                 }
 
                 ForEach(enabledChannels) { channel in
@@ -116,8 +130,9 @@ public struct ContentView: View {
                         title: channel.name,
                         icon: channel.icon,
                         count: countVisibleItems(for: channel.id),
-                        isSelected: selectedChannelId == channel.id
+                        isSelected: !showSavedOnly && selectedChannelId == channel.id
                     ) {
+                        showSavedOnly = false
                         selectedChannelId = channel.id
                     }
                 }
@@ -214,16 +229,30 @@ public struct ContentView: View {
         }.count
     }
 
+    private var savedVisibleCount: Int {
+        let activeFeedIds = enabledFeedIds
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return sieveManager.items.filter { item in
+            guard activeFeedIds.contains(item.feedId), sieveManager.isSaved(item) else { return false }
+            guard !query.isEmpty else { return true }
+            return matchesQuery(item, query: query)
+        }.count
+    }
+
     private var visibleItems: [FeedItem] {
         let activeFeedIds = enabledFeedIds
         let map = channelMap
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered = sieveManager.items.filter { item in
             guard activeFeedIds.contains(item.feedId) else { return false }
-            if let selectedChannelId, item.channelId != selectedChannelId { return false }
-            if let channel = map[item.channelId], sieveManager.isJevActive(for: channel), !showSievedOut {
-                if let decision = sieveManager.jevDecisions[item.id], !decision.passed {
-                    return false
+            if showSavedOnly {
+                guard sieveManager.isSaved(item) else { return false }
+            } else {
+                if let selectedChannelId, item.channelId != selectedChannelId { return false }
+                if let channel = map[item.channelId], sieveManager.isJevActive(for: channel), !showSievedOut {
+                    if let decision = sieveManager.jevDecisions[item.id], !decision.passed {
+                        return false
+                    }
                 }
             }
             guard !query.isEmpty else { return true }
@@ -255,8 +284,10 @@ public struct ContentView: View {
                             }()
                             ItemRow(
                                 item: item,
-                                showChannelBadge: selectedChannelId == nil,
-                                decision: decision
+                                showChannelBadge: showSavedOnly || selectedChannelId == nil,
+                                decision: decision,
+                                isSaved: sieveManager.isSaved(item),
+                                onToggleSave: { sieveManager.toggleSaved(item) }
                             )
                             Divider()
                                 .padding(.leading, 12)
@@ -351,58 +382,91 @@ struct ItemRow: View {
     let item: FeedItem
     let showChannelBadge: Bool
     let decision: JevDecision?
+    let isSaved: Bool
+    let onToggleSave: () -> Void
     @State private var isHovered = false
 
     var body: some View {
-        Button {
-            openFeedURL(item.link)
-        } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(decision?.passed == false ? .secondary : .primary)
+        HStack(alignment: .top, spacing: 6) {
+            Button {
+                openFeedURL(item.link)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .foregroundStyle(decision?.passed == false ? .secondary : .primary)
 
-                HStack(spacing: 6) {
-                    if showChannelBadge {
-                        Label(item.channelName, systemImage: item.channelIcon)
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.12))
-                            .foregroundStyle(.secondary)
-                            .clipShape(Capsule())
-                            .lineLimit(1)
-                    }
-                    Text(item.feedTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if let decision {
-                        Text(decision.badgeText)
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background((decision.passed ? Color.green : Color.orange).opacity(0.14))
-                            .foregroundStyle(decision.passed ? Color.green : Color.orange)
-                            .clipShape(Capsule())
-                    }
-                    Spacer()
-                    if let date = item.pubDate {
-                        Text(date.formatted(.relative(presentation: .named)))
+                    HStack(spacing: 6) {
+                        if showChannelBadge {
+                            Label(item.channelName, systemImage: item.channelIcon)
+                                .font(.caption2)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.secondary.opacity(0.12))
+                                .foregroundStyle(.secondary)
+                                .clipShape(Capsule())
+                                .lineLimit(1)
+                        }
+                        Text(item.feedTitle)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if let decision {
+                            Text(decision.badgeText)
+                                .font(.caption2)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background((decision.passed ? Color.green : Color.orange).opacity(0.14))
+                                .foregroundStyle(decision.passed ? Color.green : Color.orange)
+                                .clipShape(Capsule())
+                        }
+                        Spacer()
+                        if let date = item.pubDate {
+                            Text(date.formatted(.relative(presentation: .named)))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isHovered ? Color.accentColor.opacity(0.12) : Color.clear)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if isSaved || isHovered {
+                Button(action: onToggleSave) {
+                    Image(systemName: isSaved ? "star.fill" : "star")
+                        .font(.caption)
+                        .foregroundStyle(isSaved ? Color.yellow : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+                .help(isSaved ? "Remove bookmark" : "Bookmark opportunity")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(isHovered ? Color.accentColor.opacity(0.12) : Color.clear)
         .onHover { isHovered = $0 }
+        .help(item.summary.isEmpty ? item.title : String(item.summary.prefix(240)))
+        .contextMenu {
+            Button("Open in Browser") {
+                openFeedURL(item.link)
+            }
+            Button(isSaved ? "Remove Bookmark" : "Bookmark Opportunity") {
+                onToggleSave()
+            }
+            Divider()
+            Button("Copy Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(item.link, forType: .string)
+            }
+            Button("Copy Title & Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("\(item.title)\n\(item.link)", forType: .string)
+            }
+        }
     }
 }

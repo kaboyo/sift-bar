@@ -99,6 +99,7 @@ public final class SieveManager: ObservableObject {
     @Published public var statuses: [UUID: FeedStatus] = [:]
     @Published public var jevDecisions: [String: JevDecision] = [:]
     @Published public var jevLastError: String?
+    @Published public var savedItemIds: Set<String> = []
     @Published public var isRefreshing = false
     @Published public var lastRefreshed: Date?
 
@@ -118,6 +119,7 @@ public final class SieveManager: ObservableObject {
     private enum Keys {
         static let seenIds = "seenItemIds"
         static let jevDecisions = "jevSieveDecisions"
+        static let savedIds = "savedItemIds"
     }
 
     public init(
@@ -138,6 +140,7 @@ public final class SieveManager: ObservableObject {
         loadConfig()
         loadSeenIds()
         loadJevDecisions()
+        loadSavedIds()
         if useKeychain {
             cachedAPIKey = KeychainStore.load(service: Self.keychainService, account: Self.apiKeyAccount)
             cachedProxyToken = KeychainStore.load(service: Self.keychainService, account: Self.proxyTokenAccount)
@@ -212,6 +215,87 @@ public final class SieveManager: ObservableObject {
         jevLastError = nil
     }
 
+    // MARK: - Bookmarks & Engine Connection Test
+
+    public func isSaved(_ item: FeedItem) -> Bool {
+        savedItemIds.contains(item.id)
+    }
+
+    public func toggleSaved(_ item: FeedItem) {
+        if savedItemIds.contains(item.id) {
+            savedItemIds.remove(item.id)
+        } else {
+            savedItemIds.insert(item.id)
+        }
+        saveSavedIds()
+    }
+
+    public func clearSavedItems() {
+        savedItemIds.removeAll()
+        saveSavedIds()
+    }
+
+    public func testEngineConnection(
+        engineConfig overrideConfig: JevEngineConfig? = nil,
+        apiKey overrideAPIKey: String? = nil,
+        proxyToken overrideProxyToken: String? = nil
+    ) async -> Result<String, Error> {
+        let cfg = overrideConfig ?? engineConfig
+        let key = overrideAPIKey ?? currentAPIKey
+        let token = overrideProxyToken ?? currentProxyToken
+
+        if cfg.endpointMode == .proxy {
+            guard let endpointURL = cfg.resolvedEndpointURL(),
+                  var components = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false)
+            else {
+                return .failure(JevSieveError.invalidEndpoint)
+            }
+            components.path = "/health"
+            components.query = nil
+            guard let healthURL = components.url else {
+                return .failure(JevSieveError.invalidEndpoint)
+            }
+
+            do {
+                var request = URLRequest(url: healthURL)
+                request.timeoutInterval = 10
+                let (_, response) = try await feedTransport.fetch(request)
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    return .failure(JevSieveError.httpError(http.statusCode))
+                }
+                return .success("Proxy reachable (\(healthURL.host ?? "OK") /health)")
+            } catch {
+                return .failure(error)
+            }
+        }
+
+        let probeChannel = channels.first ?? Self.defaultChannels[0]
+        let probeItem = FeedItem(
+            id: "connection-probe",
+            title: "Postdoctoral Research Fellowship 2026",
+            link: "https://example.org/fellowship",
+            summary: "Fully funded 2-year postdoctoral research fellowship.",
+            pubDate: Date(),
+            feedTitle: "Connection Test",
+            feedId: UUID(),
+            channelId: probeChannel.id,
+            channelName: probeChannel.name,
+            channelIcon: probeChannel.icon
+        )
+        do {
+            let decision = try await jevClient.evaluate(
+                item: probeItem,
+                channel: probeChannel,
+                engineConfig: cfg,
+                apiKey: key,
+                proxyToken: token
+            )
+            return .success("Connected (\(decision.badgeText))")
+        } catch {
+            return .failure(error)
+        }
+    }
+
     // MARK: - Persistence
 
     private func loadConfig() {
@@ -279,6 +363,15 @@ public final class SieveManager: ObservableObject {
         if let data = try? JSONEncoder().encode(jevDecisions) {
             defaults.set(data, forKey: Keys.jevDecisions)
         }
+    }
+
+    private func loadSavedIds() {
+        let stored = defaults.stringArray(forKey: Keys.savedIds) ?? []
+        savedItemIds = Set(stored)
+    }
+
+    private func saveSavedIds() {
+        defaults.set(Array(savedItemIds).sorted(), forKey: Keys.savedIds)
     }
 
     // MARK: - Channel Management

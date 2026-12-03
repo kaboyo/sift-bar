@@ -226,4 +226,67 @@ struct SieveManagerTests {
             _ = try controller.setEnabled(true)
         }
     }
+
+    @Test("Bookmarks persist across reloads and can be cleared")
+    @MainActor
+    func bookmarksPersistAndClear() {
+        let (suiteName, defaults, tempDir) = makeIsolatedStorage()
+        defer { cleanupStorage(suiteName: suiteName, defaults: defaults, tempDir: tempDir) }
+
+        let manager = SieveManager(userDefaults: defaults, storageDirectory: tempDir, useKeychain: false)
+        let ch = manager.channels[0]
+        let item = FeedItem(
+            id: "\(ch.id.uuidString)::saved-1",
+            title: "Saved Fellowship",
+            link: "https://example.org/saved",
+            summary: "Details",
+            pubDate: Date(),
+            feedTitle: "ProFellow",
+            feedId: ch.feeds[0].id,
+            channelId: ch.id,
+            channelName: ch.name,
+            channelIcon: ch.icon
+        )
+
+        #expect(!manager.isSaved(item))
+        manager.toggleSaved(item)
+        #expect(manager.isSaved(item))
+
+        let reloaded = SieveManager(userDefaults: defaults, storageDirectory: tempDir, useKeychain: false)
+        #expect(reloaded.isSaved(item))
+
+        reloaded.clearSavedItems()
+        #expect(!reloaded.isSaved(item))
+    }
+
+    @Test("testEngineConnection verifies direct Jev and proxy /health endpoints")
+    @MainActor
+    func testEngineConnectionVerifiesDirectAndProxy() async throws {
+        let (suiteName, defaults, tempDir) = makeIsolatedStorage()
+        defer { cleanupStorage(suiteName: suiteName, defaults: defaults, tempDir: tempDir) }
+
+        let healthFeedTransport = MockFeedTransport(feedsByURL: [
+            "https://relay.example.com/health": "{\"ok\":true}"
+        ])
+        let manager = SieveManager(
+            userDefaults: defaults,
+            storageDirectory: tempDir,
+            feedTransport: healthFeedTransport,
+            jevClient: JevSieveClient(transport: MockDecisionTransport()),
+            useKeychain: false
+        )
+
+        let directResult = await manager.testEngineConnection(
+            engineConfig: JevEngineConfig(endpointMode: .direct),
+            apiKey: "test-key"
+        )
+        let directMessage = try directResult.get()
+        #expect(directMessage.contains("Connected"))
+
+        let proxyResult = await manager.testEngineConnection(
+            engineConfig: JevEngineConfig(endpointMode: .proxy, proxyURL: "https://relay.example.com/v1/systemone")
+        )
+        let proxyMessage = try proxyResult.get()
+        #expect(proxyMessage.contains("Proxy reachable"))
+    }
 }

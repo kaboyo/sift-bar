@@ -37,6 +37,8 @@ public struct ManageSievesView: View {
     @State private var apiKeyInput = ""
     @State private var proxyTokenInput = ""
     @State private var engineSavedNotice = false
+    @State private var isTestingEngine = false
+    @State private var engineTestNotice: (ok: Bool, text: String)?
 
     // Launch at Login
     @State private var launchAtLogin = false
@@ -455,10 +457,41 @@ public struct ManageSievesView: View {
                         .foregroundStyle(.orange)
                 }
 
+                if let testResult = engineTestNotice {
+                    Text(testResult.text)
+                        .font(.caption)
+                        .foregroundStyle(testResult.ok ? .green : .orange)
+                }
+
                 HStack {
                     Button("Clear Sieve Cache") {
                         sieveManager.clearJevCache()
                     }
+
+                    Button(isTestingEngine ? "Testing..." : "Test Connection") {
+                        isTestingEngine = true
+                        engineTestNotice = nil
+                        let draftConfig = JevEngineConfig(
+                            endpointMode: endpointMode,
+                            proxyURL: proxyURLInput.trimmingCharacters(in: .whitespacesAndNewlines),
+                            model: modelInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "jev-latest" : modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        )
+                        Task {
+                            let result = await sieveManager.testEngineConnection(
+                                engineConfig: draftConfig,
+                                apiKey: apiKeyInput,
+                                proxyToken: proxyTokenInput
+                            )
+                            isTestingEngine = false
+                            switch result {
+                            case .success(let message):
+                                engineTestNotice = (true, message)
+                            case .failure(let error):
+                                engineTestNotice = (false, error.localizedDescription)
+                            }
+                        }
+                    }
+                    .disabled(isTestingEngine)
 
                     if engineSavedNotice {
                         Text("Engine saved & re-sieving...")

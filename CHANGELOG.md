@@ -5,6 +5,13 @@ All notable changes to **SiftBar** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-03
+
+### Added
+- **Saved / Bookmarked Opportunities**: Star button, `Saved` filter pill, and right-click context menu (`Open in Browser`, `Bookmark`, `Copy Link`, `Copy Title & Link`) with persistent storage.
+- **Engine Connection Test**: **Test Connection** button in **Manage Sieves → Jev Engine & Proxy** supporting both Direct TypeSafe API probes and Proxy `/health` checks.
+- **Public Release**: Renamed repository slug to `kaboyo/sift-bar` and transitioned to a public repository.
+
 ## [1.0.0] - 2026-11-27
 
 ### Added

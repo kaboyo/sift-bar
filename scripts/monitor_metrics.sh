@@ -10,7 +10,7 @@ if [[ -z "$REPO" ]]; then
     if [[ "$ORIGIN_URL" =~ github\.com[:/]([^/]+/[^/.]+)(\.git)?$ ]]; then
         REPO="${BASH_REMATCH[1]}"
     else
-        REPO="kaboyo/sieve-bar"
+        REPO="kaboyo/sift-bar"
     fi
 fi
 
