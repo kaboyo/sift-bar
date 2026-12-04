@@ -184,6 +184,38 @@ struct JevAnswer: Decodable {
     let score: String?
     let confidence: Double?
     let probabilities: [String: Double]?
+    let legend: [String: String]?
+
+    private enum CodingKeys: String, CodingKey {
+        case type, noul, choice, score, confidence, probabilities, legend
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decode(String.self, forKey: .type)
+        noul = try container.decodeIfPresent(Double.self, forKey: .noul)
+        choice = try container.decodeIfPresent(String.self, forKey: .choice)
+        confidence = try container.decodeIfPresent(Double.self, forKey: .confidence)
+        probabilities = try container.decodeIfPresent([String: Double].self, forKey: .probabilities)
+        legend = try container.decodeIfPresent([String: String].self, forKey: .legend)
+
+        if let strScore = try? container.decodeIfPresent(String.self, forKey: .score) {
+            score = strScore
+        } else if let numScore = try? container.decodeIfPresent(Double.self, forKey: .score) {
+            score = Self.label(forNumericScore: numScore, legend: legend)
+        } else {
+            score = nil
+        }
+    }
+
+    static func label(forNumericScore value: Double, legend: [String: String]?) -> String {
+        let idx = max(0, min(3, Int(value.rounded())))
+        if let mapped = legend?[String(idx)], !mapped.isEmpty {
+            return mapped
+        }
+        let fallback = ["poor", "partial", "strong", "exact"]
+        return fallback[idx]
+    }
 }
 
 // MARK: - Client

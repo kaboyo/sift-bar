@@ -224,4 +224,36 @@ struct JevSieveTests {
             )
         }
     }
+
+    @Test("Decodes live TypeSafe numeric score responses using legend mapping")
+    func decodesLiveNumericScoreWithLegend() async throws {
+        let liveJSON = """
+        {
+          "model": "jev-1.14.0",
+          "answers": {
+            "is_opportunity": { "type": "noul", "noul": 0.84 },
+            "track": { "type": "choice", "choice": "postdoctoral", "confidence": 1.0 },
+            "fit": {
+              "type": "score",
+              "score": 2.91,
+              "confidence": 0.92,
+              "legend": { "0": "poor", "1": "partial", "2": "strong", "3": "exact" },
+              "probabilities": { "0": 0.0, "1": 0.0, "2": 0.08, "3": 0.92 }
+            }
+          }
+        }
+        """
+
+        let channel = SieveChannel(name: "Fellowships", kind: .fellowships, mode: .strict, targetTrack: "postdoctoral")
+        let client = JevSieveClient(transport: RecordingJevTransport(statusCode: 200, responseJSON: liveJSON))
+        let decision = try await client.evaluate(
+            item: makeSampleItem(for: channel),
+            channel: channel,
+            engineConfig: JevEngineConfig(endpointMode: .proxy, proxyURL: "https://siftbar-proxy.panobooking.workers.dev/v1/systemone")
+        )
+
+        #expect(decision.fitScore == "exact")
+        #expect(abs(decision.fitConfidence - 0.92) < 0.001)
+        #expect(decision.passed)
+    }
 }
