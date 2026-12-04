@@ -13,16 +13,16 @@ public enum SieveMode: String, Codable, CaseIterable, Identifiable, Sendable {
     public var label: String {
         switch self {
         case .off: return "Off (Keywords only)"
-        case .balanced: return "Balanced (≥ 60%)"
-        case .strict: return "Strict (≥ 80%)"
+        case .balanced: return "Balanced (≥ 45%)"
+        case .strict: return "Strict (≥ 70%)"
         }
     }
 
     public var minOpportunityProbability: Double {
         switch self {
         case .off: return 0.0
-        case .balanced: return 0.60
-        case .strict: return 0.80
+        case .balanced: return 0.45
+        case .strict: return 0.70
         }
     }
 
@@ -363,7 +363,8 @@ public struct JevSieveClient: Sendable {
             trackChoice: trackChoice,
             fitScore: fitScore,
             mode: channel.mode,
-            targetTrack: channel.targetTrack
+            targetTrack: channel.targetTrack,
+            minProbabilityOverride: channel.minProbabilityOverride
         )
 
         return JevDecision(
@@ -382,10 +383,12 @@ public struct JevSieveClient: Sendable {
         trackChoice: String,
         fitScore: String,
         mode: SieveMode,
-        targetTrack: String
+        targetTrack: String,
+        minProbabilityOverride: Double? = nil
     ) -> Bool {
         if mode == .off { return true }
-        guard isOpportunityProbability >= mode.minOpportunityProbability else {
+        let threshold = minProbabilityOverride ?? mode.minOpportunityProbability
+        guard isOpportunityProbability >= threshold else {
             return false
         }
         guard trackChoice != "other" else {

@@ -155,11 +155,45 @@ struct JevSieveTests {
         ))
 
         #expect(!JevSieveClient.shouldPass(
-            isOpportunityProbability: 0.75,
+            isOpportunityProbability: 0.65,
             trackChoice: "postdoctoral",
             fitScore: "strong",
             mode: .strict,
             targetTrack: "postdoctoral"
+        ))
+
+        // Calibrated balanced threshold (0.45) passes 0.50 and rejects 0.40
+        #expect(JevSieveClient.shouldPass(
+            isOpportunityProbability: 0.50,
+            trackChoice: "postdoctoral",
+            fitScore: "strong",
+            mode: .balanced,
+            targetTrack: "postdoctoral"
+        ))
+        #expect(!JevSieveClient.shouldPass(
+            isOpportunityProbability: 0.40,
+            trackChoice: "postdoctoral",
+            fitScore: "strong",
+            mode: .balanced,
+            targetTrack: "postdoctoral"
+        ))
+
+        // Custom per-channel minProbabilityOverride supersedes mode default
+        #expect(JevSieveClient.shouldPass(
+            isOpportunityProbability: 0.30,
+            trackChoice: "postdoctoral",
+            fitScore: "strong",
+            mode: .balanced,
+            targetTrack: "postdoctoral",
+            minProbabilityOverride: 0.25
+        ))
+        #expect(!JevSieveClient.shouldPass(
+            isOpportunityProbability: 0.80,
+            trackChoice: "postdoctoral",
+            fitScore: "strong",
+            mode: .balanced,
+            targetTrack: "postdoctoral",
+            minProbabilityOverride: 0.90
         ))
 
         // Interdisciplinary exception allowed in balanced mode when fit is strong/exact
@@ -255,5 +289,44 @@ struct JevSieveTests {
         #expect(decision.fitScore == "exact")
         #expect(abs(decision.fitConfidence - 0.92) < 0.001)
         #expect(decision.passed)
+    }
+
+    @Test("Custom channel tracks are encoded in Jev choice question")
+    func customTracksEncodedInRequest() async throws {
+        let responseJSON = """
+        {
+          "model": "jev-1.14.0",
+          "answers": {
+            "is_opportunity": { "type": "noul", "noul": 0.72 },
+            "track": { "type": "choice", "choice": "seed_grant", "confidence": 0.95 },
+            "fit": { "type": "score", "score": 2.4, "confidence": 0.85 }
+          }
+        }
+        """
+        let transport = RecordingJevTransport(statusCode: 200, responseJSON: responseJSON)
+        let client = JevSieveClient(transport: transport)
+        let customChannel = SieveChannel(
+            name: "Climate Tech",
+            kind: .custom,
+            tracks: [
+                "seed_grant": "Non-dilutive climate seed grant",
+                "other": "General climate news"
+            ],
+            targetTrack: "seed_grant"
+        )
+        let decision = try await client.evaluate(
+            item: makeSampleItem(for: customChannel),
+            channel: customChannel,
+            engineConfig: JevEngineConfig(endpointMode: .direct),
+            apiKey: "test-key"
+        )
+
+        #expect(decision.passed)
+        #expect(decision.trackChoice == "seed_grant")
+        let body = try #require(transport.lastRequest?.httpBody)
+        let payload = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let questions = try #require(payload["questions"] as? [String: [String: Any]])
+        let criteria = try #require(questions["track"]?["criteria"] as? [String: String])
+        #expect(criteria["seed_grant"] == "Non-dilutive climate seed grant")
     }
 }

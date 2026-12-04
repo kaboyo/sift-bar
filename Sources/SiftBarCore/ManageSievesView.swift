@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 private enum ManageTab: String, CaseIterable, Identifiable {
     case channels = "Channels & Feeds"
@@ -11,24 +13,40 @@ public struct ManageSievesView: View {
     @State private var activeTab: ManageTab = .channels
     @State private var selectedChannelId: UUID?
 
-    // New channel form
+    // New channel / search case creator
     @State private var showNewChannelForm = false
     @State private var newChannelName = ""
-    @State private var newChannelKind: ChannelKind = .custom
+    @State private var newChannelTemplate: SearchCaseTemplate = .blank
+    @State private var newChannelIcon = SearchCaseTemplate.blank.icon
+    @State private var newChannelTopicQuery = ""
+    @State private var newChannelQuerySource: SearchQuerySource = .googleNews
 
     // Channel editor fields
+    @State private var channelNameDraft = ""
+    @State private var channelIconDraft = "tray.full"
     @State private var channelMode: SieveMode = .balanced
     @State private var channelTargetTrack: String = "any"
     @State private var channelCriteria: String = ""
     @State private var channelPrompt: String = ""
+    @State private var channelIncludeKeywords: String = ""
+    @State private var channelExcludeKeywords: String = ""
+    @State private var channelTracks: [String: String] = [:]
+    @State private var useCustomThreshold = false
+    @State private var customThresholdPct: Double = 45
+    @State private var newTrackKey = ""
+    @State private var newTrackDescription = ""
     @State private var channelSavedNotice = false
+    @State private var transferNotice: String?
 
-    // New feed form
+    // New feed form & topic generator
     @State private var newFeedURL = ""
     @State private var newFeedTitle = ""
     @State private var newIncludeKeywords = ""
     @State private var newExcludeKeywords = ""
+    @State private var topicQuery = ""
+    @State private var topicSource: SearchQuerySource = .googleNews
     @State private var feedURLError: String?
+    @State private var editingFeed: Feed?
 
     // Engine & Proxy fields
     @State private var endpointMode: JevEndpointMode = .direct
@@ -118,7 +136,7 @@ public struct ManageSievesView: View {
             .padding(.vertical, 8)
             .background(Color(nsColor: .controlBackgroundColor).opacity(0.35))
         }
-        .frame(width: 640, height: 660)
+        .frame(width: 720, height: 690)
         .onAppear {
             syncEngineInputs()
             if selectedChannelId == nil {
@@ -131,8 +149,15 @@ public struct ManageSievesView: View {
         }
         .onChange(of: selectedChannelId) { _ in
             channelSavedNotice = false
+            transferNotice = nil
             feedURLError = nil
             syncChannelInputs()
+        }
+        .sheet(item: $editingFeed) { feed in
+            if let channel = selectedChannel {
+                EditFeedSheet(channelId: channel.id, feed: feed)
+                    .environmentObject(sieveManager)
+            }
         }
     }
 
@@ -151,46 +176,86 @@ public struct ManageSievesView: View {
     private var channelSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Channels")
+                Text("Search Cases")
                     .font(.subheadline)
                     .fontWeight(.medium)
                 Spacer()
                 Button {
-                    showNewChannelForm.toggle()
+                    importSearchCase()
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: "square.and.arrow.down")
                 }
                 .buttonStyle(.plain)
-                .help("New Channel")
+                .help("Import Search Case JSON")
+
+                Button {
+                    showNewChannelForm.toggle()
+                } label: {
+                    Image(systemName: showNewChannelForm ? "xmark" : "plus")
+                }
+                .buttonStyle(.plain)
+                .help("New Search Case")
             }
             .padding(10)
 
             if showNewChannelForm {
                 VStack(alignment: .leading, spacing: 6) {
-                    TextField("Channel name", text: $newChannelName)
-                        .textFieldStyle(.roundedBorder)
-                    Picker("Kind", selection: $newChannelKind) {
-                        ForEach(ChannelKind.allCases) { kind in
-                            Text(kind.displayName).tag(kind)
+                    Picker("Template", selection: $newChannelTemplate) {
+                        ForEach(SearchCaseTemplate.allCases) { template in
+                            Text(template.displayName).tag(template)
                         }
                     }
                     .labelsHidden()
+                    .onChange(of: newChannelTemplate) { tmpl in
+                        newChannelIcon = tmpl.icon
+                        if newChannelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            newChannelName = tmpl.defaultChannelName
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        Menu {
+                            ForEach(SieveChannel.curatedIcons, id: \.self) { iconName in
+                                Button {
+                                    newChannelIcon = iconName
+                                } label: {
+                                    Label(iconName, systemImage: iconName)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: newChannelIcon)
+                                .frame(width: 22, height: 20)
+                        }
+                        .menuStyle(.borderedButton)
+                        .fixedSize()
+
+                        TextField("Case name", text: $newChannelName)
+                            .textFieldStyle(.roundedBorder)
+                    }
+
+                    TextField("Topic query (optional RSS)", text: $newChannelTopicQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+
+                    if !newChannelTopicQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Picker("Source", selection: $newChannelQuerySource) {
+                            ForEach(SearchQuerySource.allCases) { src in
+                                Text(src.rawValue).tag(src)
+                            }
+                        }
+                        .labelsHidden()
+                    }
+
                     HStack {
                         Button("Cancel") {
-                            showNewChannelForm = false
-                            newChannelName = ""
+                            resetNewChannelForm()
                         }
                         .font(.caption)
                         Spacer()
                         Button("Create") {
-                            if let created = sieveManager.addChannel(name: newChannelName, kind: newChannelKind) {
-                                selectedChannelId = created.id
-                                newChannelName = ""
-                                showNewChannelForm = false
-                            }
+                            createChannelFromForm()
                         }
                         .font(.caption)
-                        .disabled(newChannelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -237,10 +302,30 @@ public struct ManageSievesView: View {
         if let channel = selectedChannel {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Label(channel.name, systemImage: channel.icon)
+                    HStack(spacing: 8) {
+                        Menu {
+                            ForEach(SieveChannel.curatedIcons, id: \.self) { iconName in
+                                Button {
+                                    channelIconDraft = iconName
+                                } label: {
+                                    Label(iconName, systemImage: iconName)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: channelIconDraft)
+                                .frame(width: 24, height: 22)
+                        }
+                        .menuStyle(.borderedButton)
+                        .fixedSize()
+                        .help("Choose channel icon")
+
+                        TextField("Search case name", text: $channelNameDraft)
+                            .textFieldStyle(.roundedBorder)
                             .font(.headline)
+                            .frame(maxWidth: 200)
+
                         Spacer()
+
                         Menu("Add Preset...") {
                             let presets = channel.kind.presets
                             if presets.isEmpty {
@@ -266,6 +351,23 @@ public struct ManageSievesView: View {
                         .menuStyle(.borderedButton)
                         .fixedSize()
 
+                        Button {
+                            let copy = sieveManager.duplicateChannel(channel)
+                            selectedChannelId = copy.id
+                        } label: {
+                            Image(systemName: "plus.square.on.square")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Duplicate search case")
+
+                        Button {
+                            exportSearchCase(channel)
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Export search case JSON")
+
                         if sieveManager.channels.count > 1 {
                             Button(role: .destructive) {
                                 sieveManager.removeChannel(channel)
@@ -274,12 +376,18 @@ public struct ManageSievesView: View {
                                 Image(systemName: "trash")
                             }
                             .buttonStyle(.borderless)
-                            .help("Delete channel")
+                            .help("Delete search case")
                         }
                     }
 
-                    // Sieve settings
-                    GroupBox("Channel Jev Sieve") {
+                    if let transferNotice {
+                        Text(transferNotice)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    // Sieve & Keyword Rules
+                    GroupBox("Search Case Rules & Jev Sieve") {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
                                 Picker("Mode", selection: $channelMode) {
@@ -291,22 +399,105 @@ public struct ManageSievesView: View {
 
                                 Picker("Target Track", selection: $channelTargetTrack) {
                                     Text("Any Track").tag("any")
-                                    ForEach(channel.orderedTrackKeys, id: \.self) { key in
+                                    ForEach(orderedDraftTrackKeys, id: \.self) { key in
                                         Text(key.replacingOccurrences(of: "_", with: " ").capitalized).tag(key)
                                     }
                                 }
                                 .frame(maxWidth: .infinity)
                             }
 
-                            TextField("Selection focus (e.g., remote AI/ML, fully funded, EU/US)", text: $channelCriteria)
+                            if channelMode != .off {
+                                HStack(spacing: 10) {
+                                    Toggle("Custom Min Confidence", isOn: $useCustomThreshold)
+                                        .toggleStyle(.checkbox)
+                                    if useCustomThreshold {
+                                        Slider(value: $customThresholdPct, in: 10...95, step: 5)
+                                        Text("\(Int(customThresholdPct))%")
+                                            .font(.caption)
+                                            .monospacedDigit()
+                                            .frame(width: 36, alignment: .trailing)
+                                    } else {
+                                        Text("Using mode default (\(Int(channelMode.minOpportunityProbability * 100))%)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                TextField("Channel include keywords (any match)", text: $channelIncludeKeywords)
+                                    .textFieldStyle(.roundedBorder)
+                                TextField("Channel exclude keywords", text: $channelExcludeKeywords)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+
+                            TextField("Selection focus (e.g., East Africa biotech, remote AI, fully funded)", text: $channelCriteria)
                                 .textFieldStyle(.roundedBorder)
 
-                            Text("Opportunity Prompt (noul instruction)")
+                            HStack {
+                                Text("Opportunity Prompt (noul instruction)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Reset Prompt") {
+                                    channelPrompt = channel.kind.defaultSievePrompt
+                                }
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .buttonStyle(.link)
+                            }
                             TextField("Prompt describing valid opportunities", text: $channelPrompt, axis: .vertical)
                                 .textFieldStyle(.roundedBorder)
                                 .lineLimit(2...4)
+
+                            DisclosureGroup("Custom Tracks (\(orderedDraftTrackKeys.count))") {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(orderedDraftTrackKeys, id: \.self) { key in
+                                        HStack(spacing: 6) {
+                                            Text(key)
+                                                .font(.caption.monospaced())
+                                                .frame(width: 110, alignment: .leading)
+                                            TextField(
+                                                "Track description",
+                                                text: Binding(
+                                                    get: { channelTracks[key] ?? "" },
+                                                    set: { channelTracks[key] = $0 }
+                                                )
+                                            )
+                                            .textFieldStyle(.roundedBorder)
+                                            .font(.caption)
+
+                                            Button {
+                                                channelTracks.removeValue(forKey: key)
+                                                if channelTargetTrack == key {
+                                                    channelTargetTrack = "any"
+                                                }
+                                            } label: {
+                                                Image(systemName: "minus.circle")
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .help("Remove track")
+                                        }
+                                    }
+
+                                    HStack(spacing: 6) {
+                                        TextField("track_key", text: $newTrackKey)
+                                            .textFieldStyle(.roundedBorder)
+                                            .font(.caption)
+                                            .frame(width: 110)
+                                        TextField("Description for Jev classifier", text: $newTrackDescription)
+                                            .textFieldStyle(.roundedBorder)
+                                            .font(.caption)
+                                        Button("Add Track") {
+                                            addCustomTrack()
+                                        }
+                                        .font(.caption)
+                                        .disabled(newTrackKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    }
+                                }
+                                .padding(.top, 4)
+                            }
+                            .font(.caption)
 
                             HStack {
                                 if channelSavedNotice {
@@ -316,14 +507,7 @@ public struct ManageSievesView: View {
                                 }
                                 Spacer()
                                 Button("Save & Re-sieve") {
-                                    var updated = channel
-                                    updated.mode = channelMode
-                                    updated.targetTrack = channelTargetTrack
-                                    updated.selectionCriteria = channelCriteria
-                                    updated.sievePrompt = channelPrompt
-                                    sieveManager.updateChannel(updated, clearCache: true)
-                                    channelSavedNotice = true
-                                    Task { await sieveManager.runJevSieveOnCurrentItems(channelId: updated.id) }
+                                    saveChannelChanges(channel)
                                 }
                             }
                         }
@@ -334,13 +518,15 @@ public struct ManageSievesView: View {
                     GroupBox("Feeds (\(channel.feeds.count))") {
                         VStack(alignment: .leading, spacing: 6) {
                             if channel.feeds.isEmpty {
-                                Text("No feeds in this channel yet.")
+                                Text("No feeds in this search case yet.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .padding(.vertical, 6)
                             } else {
                                 ForEach(channel.feeds) { feed in
-                                    FeedDetailRow(channelId: channel.id, feed: feed)
+                                    FeedDetailRow(channelId: channel.id, feed: feed) {
+                                        editingFeed = feed
+                                    }
                                     if feed.id != channel.feeds.last?.id {
                                         Divider()
                                     }
@@ -350,9 +536,30 @@ public struct ManageSievesView: View {
                         .padding(6)
                     }
 
-                    // Add custom feed
-                    GroupBox("Add Custom Feed") {
+                    // Add custom feed or search-query feed
+                    GroupBox("Add Feed or Generate from Search Topic") {
                         VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Picker("Topic Source", selection: $topicSource) {
+                                    ForEach(SearchQuerySource.allCases) { src in
+                                        Text(src.rawValue).tag(src)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 175)
+
+                                TextField("Search topic (e.g., East Africa genomics fellowship)", text: $topicQuery)
+                                    .textFieldStyle(.roundedBorder)
+                                    .onSubmit { generateTopicFeedURL() }
+
+                                Button("Build URL") {
+                                    generateTopicFeedURL()
+                                }
+                                .disabled(topicQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+
+                            Divider()
+
                             TextField("Feed URL (https://...)", text: $newFeedURL)
                                 .textFieldStyle(.roundedBorder)
                                 .onSubmit { addFeed(to: channel.id) }
@@ -543,12 +750,143 @@ public struct ManageSievesView: View {
 
     // MARK: - Helpers
 
+    private var orderedDraftTrackKeys: [String] {
+        channelTracks.keys.filter { $0 != "other" }.sorted()
+    }
+
     private func syncChannelInputs() {
         guard let channel = selectedChannel else { return }
+        channelNameDraft = channel.name
+        channelIconDraft = channel.icon
         channelMode = channel.mode
         channelTargetTrack = channel.targetTrack
         channelCriteria = channel.selectionCriteria
         channelPrompt = channel.sievePrompt
+        channelIncludeKeywords = channel.includeKeywords
+        channelExcludeKeywords = channel.excludeKeywords
+        channelTracks = channel.tracks
+        if let overrideProb = channel.minProbabilityOverride {
+            useCustomThreshold = true
+            customThresholdPct = (overrideProb * 100).rounded()
+        } else {
+            useCustomThreshold = false
+            customThresholdPct = (channel.mode.minOpportunityProbability * 100).rounded()
+        }
+        newTrackKey = ""
+        newTrackDescription = ""
+    }
+
+    private func saveChannelChanges(_ channel: SieveChannel) {
+        let liveChannel = sieveManager.channels.first(where: { $0.id == channel.id }) ?? channel
+        var updated = liveChannel
+        let trimmedName = channelNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty {
+            updated.name = trimmedName
+        }
+        updated.icon = channelIconDraft
+        updated.mode = channelMode
+        updated.targetTrack = channelTargetTrack
+        updated.selectionCriteria = channelCriteria.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPrompt = channelPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.sievePrompt = trimmedPrompt.isEmpty ? liveChannel.kind.defaultSievePrompt : trimmedPrompt
+        updated.includeKeywords = channelIncludeKeywords.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.excludeKeywords = channelExcludeKeywords.trimmingCharacters(in: .whitespacesAndNewlines)
+        var sanitizedTracks = channelTracks.filter { !$0.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if sanitizedTracks["other"] == nil {
+            sanitizedTracks["other"] = "Advice article, general notice, or non-matching announcement"
+        }
+        updated.tracks = sanitizedTracks
+        updated.minProbabilityOverride = useCustomThreshold ? (customThresholdPct / 100.0) : nil
+
+        let keywordsChanged = updated.includeKeywords != liveChannel.includeKeywords
+            || updated.excludeKeywords != liveChannel.excludeKeywords
+        sieveManager.updateChannel(updated, clearCache: true)
+        channelSavedNotice = true
+        Task {
+            if keywordsChanged {
+                await sieveManager.fetchAll()
+            } else {
+                await sieveManager.runJevSieveOnCurrentItems(channelId: updated.id)
+            }
+        }
+    }
+
+    private func resetNewChannelForm() {
+        showNewChannelForm = false
+        newChannelName = ""
+        newChannelTemplate = .blank
+        newChannelIcon = SearchCaseTemplate.blank.icon
+        newChannelTopicQuery = ""
+    }
+
+    private func createChannelFromForm() {
+        var starterFeed: Feed?
+        let trimmedTopic = newChannelTopicQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTopic.isEmpty, let generatedURL = newChannelQuerySource.buildURL(query: trimmedTopic) {
+            starterFeed = Feed(
+                title: "\(newChannelQuerySource.rawValue): \(trimmedTopic)",
+                url: generatedURL
+            )
+        }
+        let created = sieveManager.addChannel(
+            from: newChannelTemplate,
+            customName: newChannelName,
+            icon: newChannelIcon,
+            initialFeed: starterFeed
+        )
+        selectedChannelId = created.id
+        resetNewChannelForm()
+    }
+
+    private func addCustomTrack() {
+        let normalizedKey = newTrackKey
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "_")
+        guard !normalizedKey.isEmpty, normalizedKey != "other", normalizedKey != "any" else { return }
+        let desc = newTrackDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        channelTracks[normalizedKey] = desc.isEmpty ? normalizedKey.replacingOccurrences(of: "_", with: " ") : desc
+        newTrackKey = ""
+        newTrackDescription = ""
+    }
+
+    private func generateTopicFeedURL() {
+        let trimmed = topicQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = topicSource.buildURL(query: trimmed) else { return }
+        newFeedURL = url
+        if newFeedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            newFeedTitle = "\(topicSource.rawValue): \(trimmed)"
+        }
+        feedURLError = nil
+    }
+
+    private func exportSearchCase(_ channel: SieveChannel) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(channel.name.lowercased().replacingOccurrences(of: " ", with: "-")).siftcase.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try sieveManager.exportChannelJSON(channel)
+            try data.write(to: url, options: .atomic)
+            transferNotice = "Exported \(url.lastPathComponent)"
+        } catch {
+            transferNotice = "Export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func importSearchCase() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            let imported = try sieveManager.importChannelJSON(data)
+            selectedChannelId = imported.id
+            transferNotice = "Imported \"\(imported.name)\""
+        } catch {
+            transferNotice = "Import failed: \(error.localizedDescription)"
+        }
     }
 
     private func syncEngineInputs() {
@@ -597,6 +935,7 @@ private struct FeedDetailRow: View {
     @EnvironmentObject var sieveManager: SieveManager
     let channelId: UUID
     let feed: Feed
+    let onEdit: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -635,6 +974,14 @@ private struct FeedDetailRow: View {
 
             Spacer()
 
+            Button(action: onEdit) {
+                Image(systemName: "pencil")
+                    .foregroundStyle(.secondary)
+                    .imageScale(.small)
+            }
+            .buttonStyle(.plain)
+            .help("Edit feed")
+
             Button {
                 sieveManager.removeFeed(feed, from: channelId)
             } label: {
@@ -646,5 +993,83 @@ private struct FeedDetailRow: View {
             .help("Remove feed")
         }
         .padding(.vertical, 2)
+    }
+}
+
+private struct EditFeedSheet: View {
+    @EnvironmentObject var sieveManager: SieveManager
+    @Environment(\.dismiss) private var dismiss
+
+    let channelId: UUID
+    let feed: Feed
+
+    @State private var title = ""
+    @State private var url = ""
+    @State private var includeKeywords = ""
+    @State private var excludeKeywords = ""
+    @State private var validationError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Edit Feed")
+                .font(.headline)
+
+            TextField("Display name", text: $title)
+                .textFieldStyle(.roundedBorder)
+
+            TextField("Feed URL (https://...)", text: $url)
+                .textFieldStyle(.roundedBorder)
+
+            TextField("Include keywords (comma-separated)", text: $includeKeywords)
+                .textFieldStyle(.roundedBorder)
+
+            TextField("Exclude keywords (comma-separated)", text: $excludeKeywords)
+                .textFieldStyle(.roundedBorder)
+
+            if let validationError {
+                Text(validationError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Save") { save() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 440)
+        .onAppear {
+            title = feed.title
+            url = feed.url
+            includeKeywords = feed.includeKeywords
+            excludeKeywords = feed.excludeKeywords
+        }
+    }
+
+    private func save() {
+        var urlString = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !urlString.contains("://") && !urlString.isEmpty {
+            urlString = "https://" + urlString
+        }
+        guard validatedHTTPURL(urlString) != nil else {
+            validationError = "Please enter a valid http:// or https:// URL."
+            return
+        }
+        let updated = Feed(
+            id: feed.id,
+            title: title,
+            url: urlString,
+            isEnabled: feed.isEnabled,
+            includeKeywords: includeKeywords,
+            excludeKeywords: excludeKeywords
+        )
+        guard sieveManager.updateFeed(updated, in: channelId) else {
+            validationError = "Another feed in this search case already uses that URL."
+            return
+        }
+        dismiss()
     }
 }

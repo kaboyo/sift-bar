@@ -87,7 +87,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotifi
             let window = NSWindow(contentViewController: controller)
             window.title = "SiftBar — Manage Channels & Jev Sieve"
             window.styleMask = [.titled, .closable, .resizable]
-            window.setContentSize(NSSize(width: 640, height: 640))
+            window.setContentSize(NSSize(width: 720, height: 690))
             window.center()
             manageSievesWindow = window
 

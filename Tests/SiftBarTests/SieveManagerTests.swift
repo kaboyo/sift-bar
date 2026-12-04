@@ -289,4 +289,131 @@ struct SieveManagerTests {
         let proxyMessage = try proxyResult.get()
         #expect(proxyMessage.contains("Proxy reachable"))
     }
+
+    @Test("Supports templates, duplicating, in-place feed editing, channel keywords, and JSON import/export")
+    @MainActor
+    func customizableSearchCasesLifecycleAndTransfer() throws {
+        let (suiteName, defaults, tempDir) = makeIsolatedStorage()
+        defer { cleanupStorage(suiteName: suiteName, defaults: defaults, tempDir: tempDir) }
+
+        let manager = SieveManager(userDefaults: defaults, storageDirectory: tempDir, useKeychain: false)
+
+        // Create from template with custom starter feed
+        let starterURL = "https://example.org/climate.xml"
+        let created = manager.addChannel(
+            from: .climateImpact,
+            customName: "Africa Climate",
+            icon: "leaf",
+            initialFeed: Feed(title: "Climate Feed", url: starterURL)
+        )
+        #expect(created.name == "Africa Climate")
+        #expect(created.icon == "leaf")
+        #expect(created.feeds.contains { $0.url == starterURL })
+
+        // In-place feed editing
+        let originalFeed = created.feeds[0]
+        let updatedFeed = Feed(
+            id: originalFeed.id,
+            title: "Renamed Climate Feed",
+            url: "https://example.org/climate-v2.xml",
+            isEnabled: originalFeed.isEnabled,
+            includeKeywords: "solar",
+            excludeKeywords: "webinar"
+        )
+        #expect(manager.updateFeed(updatedFeed, in: created.id))
+        let liveUpdated = try #require(manager.channels.first { $0.id == created.id }?.feeds.first { $0.id == originalFeed.id })
+        #expect(liveUpdated.title == "Renamed Climate Feed")
+        #expect(liveUpdated.url == "https://example.org/climate-v2.xml")
+        #expect(liveUpdated.includeKeywords == "solar")
+
+        // Duplicate search case
+        let liveChannel = try #require(manager.channels.first { $0.id == created.id })
+        let copy = manager.duplicateChannel(liveChannel)
+        #expect(copy.id != liveChannel.id)
+        #expect(copy.name == "Africa Climate (Copy)")
+        #expect(copy.feeds.count == liveChannel.feeds.count)
+
+        // Export and re-import JSON round-trip
+        let exportedData = try manager.exportChannelJSON(liveChannel)
+        let imported = try manager.importChannelJSON(exportedData)
+        #expect(imported.id != liveChannel.id)
+        #expect(imported.name == liveChannel.name)
+        #expect(imported.tracks == liveChannel.tracks)
+        #expect(imported.feeds.map(\.url) == liveChannel.feeds.map(\.url))
+
+        // Reject unsafe URLs during JSON import
+        let badJSON = """
+        {
+          "name": "Bad Import",
+          "icon": "globe",
+          "kind": "custom",
+          "mode": "balanced",
+          "sievePrompt": "Test",
+          "tracks": { "other": "Other" },
+          "targetTrack": "any",
+          "selectionCriteria": "",
+          "includeKeywords": "",
+          "excludeKeywords": "",
+          "feeds": [{ "title": "Evil", "url": "file:///etc/passwd", "isEnabled": true, "includeKeywords": "", "excludeKeywords": "" }]
+        }
+        """
+        #expect(throws: SieveImportError.unsafeFeedURL("file:///etc/passwd")) {
+            _ = try manager.importChannelJSON(Data(badJSON.utf8))
+        }
+    }
+
+    @Test("Legacy config.json decodes cleanly and channel-level keywords filter fetchAll")
+    @MainActor
+    func legacyConfigDecodeAndChannelKeywordsFilterFetchAll() async throws {
+        let (suiteName, defaults, tempDir) = makeIsolatedStorage()
+        defer { cleanupStorage(suiteName: suiteName, defaults: defaults, tempDir: tempDir) }
+
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let chId = UUID()
+        let feedId = UUID()
+        let feedURL = "https://example.org/legacy.xml"
+        // Legacy config omits includeKeywords, excludeKeywords, and minProbabilityOverride
+        let legacyConfig = """
+        {
+          "channels": [
+            {
+              "id": "\(chId.uuidString)",
+              "name": "Legacy Channel",
+              "kind": "custom",
+              "isEnabled": true,
+              "mode": "off",
+              "feeds": [
+                { "id": "\(feedId.uuidString)", "title": "Legacy Feed", "url": "\(feedURL)", "isEnabled": true }
+              ]
+            }
+          ],
+          "engineConfig": { "endpointMode": "direct", "proxyURL": "", "model": "jev-latest" }
+        }
+        """
+        try Data(legacyConfig.utf8).write(to: tempDir.appendingPathComponent("config.json"))
+
+        let rss = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel><title>Legacy</title>
+          <item><title>Genomics Fellowship</title><link>https://example.org/1</link><guid>1</guid></item>
+          <item><title>Accounting Role</title><link>https://example.org/2</link><guid>2</guid></item>
+        </channel></rss>
+        """
+        let manager = SieveManager(
+            userDefaults: defaults,
+            storageDirectory: tempDir,
+            feedTransport: MockFeedTransport(feedsByURL: [feedURL: rss]),
+            useKeychain: false
+        )
+        #expect(manager.channels.count == 1)
+        var ch = try #require(manager.channels.first)
+        #expect(ch.includeKeywords.isEmpty)
+
+        ch.includeKeywords = "genomics"
+        manager.updateChannel(ch, clearCache: false)
+        await manager.fetchAll()
+
+        #expect(manager.items.count == 1)
+        #expect(manager.items[0].title == "Genomics Fellowship")
+    }
 }

@@ -119,4 +119,28 @@ struct RSSParserTests {
             }
         }
     }
+
+    @Test("SearchQuerySource builds valid RSS URLs and SieveChannel matches channel keywords")
+    func searchQuerySourceAndChannelKeywordFilter() {
+        #expect(SearchQuerySource.googleNews.buildURL(query: "   ") == nil)
+
+        let gNews = SearchQuerySource.googleNews.buildURL(query: "climate tech grant")
+        #expect(gNews != nil)
+        #expect(validatedHTTPURL(gNews ?? "") != nil)
+        #expect(gNews?.contains("news.google.com/rss/search") == true)
+
+        let hn = SearchQuerySource.hackerNews.buildURL(query: "SiftBar")
+        #expect(hn != nil)
+        #expect(validatedHTTPURL(hn ?? "") != nil)
+        #expect(hn?.contains("hnrss.org/newest") == true)
+
+        let channel = SieveChannel(
+            name: "Genomics",
+            includeKeywords: "genomics, bioinformatics",
+            excludeKeywords: "webinar"
+        )
+        #expect(channel.matches(title: "Postdoc in Genomics", summary: "Apply now"))
+        #expect(!channel.matches(title: "Marketing Internship", summary: "Social media"))
+        #expect(!channel.matches(title: "Bioinformatics Webinar", summary: "Zoom"))
+    }
 }

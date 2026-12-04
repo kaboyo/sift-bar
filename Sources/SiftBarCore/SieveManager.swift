@@ -386,6 +386,148 @@ public final class SieveManager: ObservableObject {
         return channel
     }
 
+    @discardableResult
+    public func addChannel(
+        from template: SearchCaseTemplate,
+        customName: String? = nil,
+        icon: String? = nil,
+        initialFeed: Feed? = nil
+    ) -> SieveChannel {
+        let trimmed = customName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedName = trimmed.isEmpty ? template.defaultChannelName : trimmed
+        var feeds = template.starterFeeds
+        if let initialFeed, validatedHTTPURL(initialFeed.url) != nil {
+            if !feeds.contains(where: { $0.url.caseInsensitiveCompare(initialFeed.url) == .orderedSame }) {
+                feeds.insert(initialFeed, at: 0)
+            }
+        }
+        let channel = SieveChannel(
+            name: resolvedName,
+            icon: icon ?? template.icon,
+            kind: template.kind,
+            feeds: feeds,
+            sievePrompt: template.sievePrompt,
+            tracks: template.tracks
+        )
+        channels.append(channel)
+        saveConfig()
+
+        if !channel.feeds.isEmpty {
+            let suppressNotification = seenItemIds.isEmpty
+            let transport = feedTransport
+            Task {
+                var results: [FetchResult] = []
+                for feed in channel.feeds where feed.isEnabled {
+                    results.append(await Self.downloadFeed(feed, channel: channel, transport: transport))
+                }
+                await self.processFetchResults(results, suppressNotifications: suppressNotification)
+            }
+        }
+        return channel
+    }
+
+    @discardableResult
+    public func duplicateChannel(_ channel: SieveChannel) -> SieveChannel {
+        let clonedFeeds = channel.feeds.map {
+            Feed(
+                title: $0.title,
+                url: $0.url,
+                isEnabled: $0.isEnabled,
+                includeKeywords: $0.includeKeywords,
+                excludeKeywords: $0.excludeKeywords
+            )
+        }
+        let copy = SieveChannel(
+            name: "\(channel.name) (Copy)",
+            icon: channel.icon,
+            kind: channel.kind,
+            isEnabled: channel.isEnabled,
+            feeds: clonedFeeds,
+            mode: channel.mode,
+            sievePrompt: channel.sievePrompt,
+            tracks: channel.tracks,
+            targetTrack: channel.targetTrack,
+            selectionCriteria: channel.selectionCriteria,
+            includeKeywords: channel.includeKeywords,
+            excludeKeywords: channel.excludeKeywords,
+            minProbabilityOverride: channel.minProbabilityOverride
+        )
+        channels.append(copy)
+        saveConfig()
+        return copy
+    }
+
+    public func exportChannelJSON(_ channel: SieveChannel) throws -> Data {
+        let export = SieveChannelExport(channel: channel)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(export)
+    }
+
+    @discardableResult
+    public func importChannelJSON(_ data: Data) throws -> SieveChannel {
+        let exported = try JSONDecoder().decode(SieveChannelExport.self, from: data)
+        let trimmedName = exported.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw SieveImportError.invalidChannelName
+        }
+
+        var validatedFeeds: [Feed] = []
+        for entry in exported.feeds {
+            guard let validURL = validatedHTTPURL(entry.url) else {
+                throw SieveImportError.unsafeFeedURL(entry.url)
+            }
+            let normalized = validURL.absoluteString
+            guard !validatedFeeds.contains(where: { $0.url.caseInsensitiveCompare(normalized) == .orderedSame }) else {
+                continue
+            }
+            let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            validatedFeeds.append(Feed(
+                title: title.isEmpty ? normalized : title,
+                url: normalized,
+                isEnabled: entry.isEnabled,
+                includeKeywords: entry.includeKeywords.trimmingCharacters(in: .whitespacesAndNewlines),
+                excludeKeywords: entry.excludeKeywords.trimmingCharacters(in: .whitespacesAndNewlines)
+            ))
+        }
+
+        var tracks = exported.tracks
+        if tracks["other"] == nil {
+            tracks["other"] = "Unrelated or non-matching announcement"
+        }
+
+        let imported = SieveChannel(
+            name: trimmedName,
+            icon: exported.icon.isEmpty ? exported.kind.defaultIcon : exported.icon,
+            kind: exported.kind,
+            isEnabled: true,
+            feeds: validatedFeeds,
+            mode: exported.mode,
+            sievePrompt: exported.sievePrompt,
+            tracks: tracks,
+            targetTrack: exported.targetTrack,
+            selectionCriteria: exported.selectionCriteria,
+            includeKeywords: exported.includeKeywords,
+            excludeKeywords: exported.excludeKeywords,
+            minProbabilityOverride: exported.minProbabilityOverride
+        )
+        channels.append(imported)
+        saveConfig()
+
+        if !imported.feeds.isEmpty {
+            let suppressNotification = seenItemIds.isEmpty
+            let transport = feedTransport
+            Task {
+                var results: [FetchResult] = []
+                for feed in imported.feeds where feed.isEnabled {
+                    results.append(await Self.downloadFeed(feed, channel: imported, transport: transport))
+                }
+                await self.processFetchResults(results, suppressNotifications: suppressNotification)
+            }
+        }
+        return imported
+    }
+
     public func updateChannel(_ updated: SieveChannel, clearCache: Bool = true) {
         guard let idx = channels.firstIndex(where: { $0.id == updated.id }) else { return }
         channels[idx] = updated
@@ -455,6 +597,49 @@ public final class SieveManager: ObservableObject {
             let transport = feedTransport
             Task {
                 let result = await Self.downloadFeed(feed, channel: channel, transport: transport)
+                await self.processFetchResults([result], suppressNotifications: suppressNotification)
+            }
+        }
+        return true
+    }
+
+    @discardableResult
+    public func updateFeed(_ updatedFeed: Feed, in channelId: UUID) -> Bool {
+        guard let channelIdx = channels.firstIndex(where: { $0.id == channelId }),
+              let feedIdx = channels[channelIdx].feeds.firstIndex(where: { $0.id == updatedFeed.id }),
+              let validURL = validatedHTTPURL(updatedFeed.url)
+        else { return false }
+
+        let normalized = validURL.absoluteString
+        let duplicateExists = channels[channelIdx].feeds.contains {
+            $0.id != updatedFeed.id && $0.url.caseInsensitiveCompare(normalized) == .orderedSame
+        }
+        guard !duplicateExists else { return false }
+
+        let trimmedTitle = updatedFeed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanFeed = Feed(
+            id: updatedFeed.id,
+            title: trimmedTitle.isEmpty ? normalized : trimmedTitle,
+            url: normalized,
+            isEnabled: updatedFeed.isEnabled,
+            includeKeywords: updatedFeed.includeKeywords.trimmingCharacters(in: .whitespacesAndNewlines),
+            excludeKeywords: updatedFeed.excludeKeywords.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        let previous = channels[channelIdx].feeds[feedIdx]
+        channels[channelIdx].feeds[feedIdx] = cleanFeed
+        saveConfig()
+
+        if !cleanFeed.isEnabled || previous.url.caseInsensitiveCompare(cleanFeed.url) != .orderedSame {
+            items.removeAll { $0.feedId == cleanFeed.id }
+            statuses.removeValue(forKey: cleanFeed.id)
+        }
+
+        let channel = channels[channelIdx]
+        if channel.isEnabled && cleanFeed.isEnabled {
+            let suppressNotification = seenItemIds.isEmpty
+            let transport = feedTransport
+            Task {
+                let result = await Self.downloadFeed(cleanFeed, channel: channel, transport: transport)
                 await self.processFetchResults([result], suppressNotifications: suppressNotification)
             }
         }
@@ -562,7 +747,9 @@ public final class SieveManager: ObservableObject {
             let parsed = RSSParser().parse(data: data)
             let dateParser = RSSDateParser()
             let feedItems = parsed.items.compactMap { item -> FeedItem? in
-                guard feed.matches(title: item.title, summary: item.description) else {
+                guard channel.matches(title: item.title, summary: item.description),
+                      feed.matches(title: item.title, summary: item.description)
+                else {
                     return nil
                 }
                 let rawId = item.guid.isEmpty ? item.link : item.guid
@@ -719,6 +906,20 @@ public final class SieveManager: ObservableObject {
             trigger: nil
         )
         try? await UNUserNotificationCenter.current().add(request)
+    }
+}
+
+public enum SieveImportError: Error, LocalizedError, Equatable, Sendable {
+    case invalidChannelName
+    case unsafeFeedURL(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidChannelName:
+            return "Imported search case has an empty name"
+        case .unsafeFeedURL(let url):
+            return "Rejected unsafe feed URL: \(url)"
+        }
     }
 }
 

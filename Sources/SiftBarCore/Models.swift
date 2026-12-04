@@ -1,6 +1,33 @@
 import AppKit
 import Foundation
 
+public enum KeywordFilter {
+    /// Returns true if the item satisfies optional comma-separated include and exclude keywords.
+    public static func matches(
+        title itemTitle: String,
+        summary: String,
+        includeKeywords: String,
+        excludeKeywords: String
+    ) -> Bool {
+        let haystack = (itemTitle + " " + summary).lowercased()
+        let includes = parseKeywords(includeKeywords)
+        if !includes.isEmpty && !includes.contains(where: { haystack.contains($0) }) {
+            return false
+        }
+        let excludes = parseKeywords(excludeKeywords)
+        if excludes.contains(where: { haystack.contains($0) }) {
+            return false
+        }
+        return true
+    }
+
+    public static func parseKeywords(_ raw: String) -> [String] {
+        raw.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+    }
+}
+
 public struct Feed: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     public var title: String
@@ -41,22 +68,16 @@ public struct Feed: Codable, Identifiable, Equatable, Sendable {
 
     /// Returns true if the item matches optional include/exclude keyword filters.
     public func matches(title itemTitle: String, summary: String) -> Bool {
-        let haystack = (itemTitle + " " + summary).lowercased()
-        let includes = Self.parseKeywords(includeKeywords)
-        if !includes.isEmpty && !includes.contains(where: { haystack.contains($0) }) {
-            return false
-        }
-        let excludes = Self.parseKeywords(excludeKeywords)
-        if excludes.contains(where: { haystack.contains($0) }) {
-            return false
-        }
-        return true
+        KeywordFilter.matches(
+            title: itemTitle,
+            summary: summary,
+            includeKeywords: includeKeywords,
+            excludeKeywords: excludeKeywords
+        )
     }
 
     public static func parseKeywords(_ raw: String) -> [String] {
-        raw.split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
+        KeywordFilter.parseKeywords(raw)
     }
 }
 
@@ -296,7 +317,177 @@ public enum ChannelKind: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum SearchQuerySource: String, CaseIterable, Identifiable, Sendable {
+    case googleNews = "Google News RSS"
+    case hackerNews = "Hacker News (hnrss)"
+
+    public var id: String { rawValue }
+
+    /// Builds a valid HTTPS RSS search feed URL for a plain-text topic query.
+    public func buildURL(query: String) -> String? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        else { return nil }
+
+        switch self {
+        case .googleNews:
+            return "https://news.google.com/rss/search?q=\(encoded)&hl=en-US&gl=US&ceid=US:en"
+        case .hackerNews:
+            return "https://hnrss.org/newest?q=\(encoded)"
+        }
+    }
+}
+
+public enum SearchCaseTemplate: String, CaseIterable, Identifiable, Sendable {
+    case blank
+    case fellowships
+    case scholarships
+    case jobs
+    case grants
+    case climateImpact
+    case conferencesCFPs
+    case brandMentions
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .blank: return "Blank Custom Search"
+        case .fellowships: return "Fellowships"
+        case .scholarships: return "Scholarships"
+        case .jobs: return "Remote & AI Jobs"
+        case .grants: return "Research Grants"
+        case .climateImpact: return "Climate & Impact Funding"
+        case .conferencesCFPs: return "Conferences & CFPs"
+        case .brandMentions: return "Product & Brand Mentions"
+        }
+    }
+
+    public var defaultChannelName: String {
+        switch self {
+        case .blank: return "Custom Search"
+        case .fellowships: return "Fellowships"
+        case .scholarships: return "Scholarships"
+        case .jobs: return "Jobs"
+        case .grants: return "Grants"
+        case .climateImpact: return "Climate Funding"
+        case .conferencesCFPs: return "CFPs"
+        case .brandMentions: return "Mentions"
+        }
+    }
+
+    public var kind: ChannelKind {
+        switch self {
+        case .fellowships: return .fellowships
+        case .scholarships: return .scholarships
+        case .jobs: return .jobs
+        case .grants: return .grants
+        case .blank, .climateImpact, .conferencesCFPs, .brandMentions: return .custom
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .blank: return "magnifyingglass"
+        case .fellowships: return "rosette"
+        case .scholarships: return "graduationcap"
+        case .jobs: return "briefcase"
+        case .grants: return "building.columns"
+        case .climateImpact: return "leaf"
+        case .conferencesCFPs: return "megaphone"
+        case .brandMentions: return "sparkles"
+        }
+    }
+
+    public var sievePrompt: String {
+        switch self {
+        case .climateImpact:
+            return "This announcement describes an actionable climate tech grant, clean-energy accelerator, impact fellowship, or sustainability RFP (not general climate opinion news)."
+        case .conferencesCFPs:
+            return "This announcement describes an open Call for Papers (CFP), workshop submission, speaker invitation, or research symposium deadline."
+        case .brandMentions:
+            return "This post is a real discussion, launch mention, review, or user question about the tracked product or topic (not unrelated keyword spam)."
+        default:
+            return kind.defaultSievePrompt
+        }
+    }
+
+    public var tracks: [String: String] {
+        switch self {
+        case .climateImpact:
+            return [
+                "non_dilutive_grant": "Non-dilutive climate or clean-energy research grant",
+                "accelerator": "Climate startup accelerator or venture fellowship",
+                "policy_fellowship": "Climate policy or environmental leadership fellowship",
+                "other": "General climate news, opinion piece, or unrelated item"
+            ]
+        case .conferencesCFPs:
+            return [
+                "journal_special_issue": "Journal special issue or paper call",
+                "conference_track": "Conference main track or symposium CFP",
+                "workshop_poster": "Workshop, tutorial, or poster submission call",
+                "other": "Event recap, travel blog, or non-CFP notice"
+            ]
+        case .brandMentions:
+            return [
+                "feature_feedback": "User question, bug report, or feature request",
+                "launch_review": "Launch discussion, review, or recommendation",
+                "competitor_news": "Related product or ecosystem news",
+                "other": "Unrelated keyword match or spam"
+            ]
+        default:
+            return kind.defaultTracks
+        }
+    }
+
+    public var starterFeeds: [Feed] {
+        switch self {
+        case .climateImpact:
+            return [
+                Feed(
+                    title: "Google News — Climate Tech Grants",
+                    url: SearchQuerySource.googleNews.buildURL(query: "climate tech grant OR clean energy fellowship application")!
+                )
+            ]
+        case .conferencesCFPs:
+            return [
+                Feed(
+                    title: "Google News — Call for Papers",
+                    url: SearchQuerySource.googleNews.buildURL(query: "\"call for papers\" AI OR bioinformatics OR sustainability 2026")!
+                )
+            ]
+        case .brandMentions:
+            return ChannelKind.custom.presets.map {
+                Feed(
+                    title: $0.title,
+                    url: $0.url,
+                    includeKeywords: $0.includeKeywords,
+                    excludeKeywords: $0.excludeKeywords
+                )
+            }
+        default:
+            return []
+        }
+    }
+}
+
 public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
+    public static let curatedIcons: [String] = [
+        "rosette",
+        "graduationcap",
+        "briefcase",
+        "building.columns",
+        "magnifyingglass",
+        "sparkles",
+        "globe",
+        "cpu",
+        "leaf",
+        "heart.text.square",
+        "megaphone",
+        "tray.full"
+    ]
+
     public var id: UUID
     public var name: String
     public var icon: String
@@ -308,6 +499,9 @@ public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
     public var tracks: [String: String]
     public var targetTrack: String
     public var selectionCriteria: String
+    public var includeKeywords: String
+    public var excludeKeywords: String
+    public var minProbabilityOverride: Double?
 
     public init(
         id: UUID = UUID(),
@@ -320,7 +514,10 @@ public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
         sievePrompt: String? = nil,
         tracks: [String: String]? = nil,
         targetTrack: String = "any",
-        selectionCriteria: String = ""
+        selectionCriteria: String = "",
+        includeKeywords: String = "",
+        excludeKeywords: String = "",
+        minProbabilityOverride: Double? = nil
     ) {
         self.id = id
         self.name = name
@@ -333,10 +530,14 @@ public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
         self.tracks = tracks ?? kind.defaultTracks
         self.targetTrack = targetTrack
         self.selectionCriteria = selectionCriteria
+        self.includeKeywords = includeKeywords
+        self.excludeKeywords = excludeKeywords
+        self.minProbabilityOverride = minProbabilityOverride
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, icon, kind, isEnabled, feeds, mode, sievePrompt, tracks, targetTrack, selectionCriteria
+        case includeKeywords, excludeKeywords, minProbabilityOverride
     }
 
     public init(from decoder: Decoder) throws {
@@ -353,10 +554,68 @@ public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
         tracks = try container.decodeIfPresent([String: String].self, forKey: .tracks) ?? decodedKind.defaultTracks
         targetTrack = try container.decodeIfPresent(String.self, forKey: .targetTrack) ?? "any"
         selectionCriteria = try container.decodeIfPresent(String.self, forKey: .selectionCriteria) ?? ""
+        includeKeywords = try container.decodeIfPresent(String.self, forKey: .includeKeywords) ?? ""
+        excludeKeywords = try container.decodeIfPresent(String.self, forKey: .excludeKeywords) ?? ""
+        minProbabilityOverride = try container.decodeIfPresent(Double.self, forKey: .minProbabilityOverride)
     }
 
     public var orderedTrackKeys: [String] {
         tracks.keys.filter { $0 != "other" }.sorted()
+    }
+
+    public func matches(title itemTitle: String, summary: String) -> Bool {
+        KeywordFilter.matches(
+            title: itemTitle,
+            summary: summary,
+            includeKeywords: includeKeywords,
+            excludeKeywords: excludeKeywords
+        )
+    }
+}
+
+public struct SieveChannelExport: Codable, Equatable, Sendable {
+    public struct FeedExport: Codable, Equatable, Sendable {
+        public var title: String
+        public var url: String
+        public var isEnabled: Bool
+        public var includeKeywords: String
+        public var excludeKeywords: String
+
+        public init(feed: Feed) {
+            self.title = feed.title
+            self.url = feed.url
+            self.isEnabled = feed.isEnabled
+            self.includeKeywords = feed.includeKeywords
+            self.excludeKeywords = feed.excludeKeywords
+        }
+    }
+
+    public var name: String
+    public var icon: String
+    public var kind: ChannelKind
+    public var mode: SieveMode
+    public var sievePrompt: String
+    public var tracks: [String: String]
+    public var targetTrack: String
+    public var selectionCriteria: String
+    public var includeKeywords: String
+    public var excludeKeywords: String
+    public var minProbabilityOverride: Double?
+    public var feeds: [FeedExport]
+
+    public init(channel: SieveChannel) {
+        self.name = channel.name
+        self.icon = channel.icon
+        self.kind = channel.kind
+        self.mode = channel.mode
+        self.sievePrompt = channel.sievePrompt
+        self.tracks = channel.tracks
+        self.targetTrack = channel.targetTrack
+        self.selectionCriteria = channel.selectionCriteria
+        self.includeKeywords = channel.includeKeywords
+        self.excludeKeywords = channel.excludeKeywords
+        self.minProbabilityOverride = channel.minProbabilityOverride
+        self.feeds = channel.feeds.map(FeedExport.init)
     }
 }
 

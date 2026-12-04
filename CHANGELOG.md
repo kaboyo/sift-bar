@@ -5,6 +5,14 @@ All notable changes to **SiftBar** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-04
+
+### Added
+- **Customizable Search Cases**: Search Case templates (`Climate & Impact Funding`, `Conferences & CFPs`, `Product & Brand Mentions`, `Blank Custom Search`, and built-in tracks), editable search case name/SF Symbol icon, channel-wide include/exclude keywords, and **Duplicate** support.
+- **Custom Tracks Editor & Threshold Calibration**: Add/edit/remove custom Jev classifier tracks per search case, calibrated `Balanced (≥ 45%)` / `Strict (≥ 70%)` thresholds for `jev-1.14.0`, and per-case **Custom Min Confidence** override (`10%–95%`).
+- **Search Topic → RSS Builder & In-Place Feed Editing**: Generate Google News or Hacker News RSS feeds directly from a topic query and edit existing feed titles, URLs, and keywords in place.
+- **Portable `.siftcase.json` Export / Import**: Share and import custom search cases with automatic HTTP(S) URL safety validation.
+
 ## [1.1.1] - 2026-12-04
 
 ### Fixed

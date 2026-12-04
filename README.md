@@ -22,7 +22,8 @@ flowchart LR
 ## Features
 
 - **Multi-channel menu bar popover (`460 × 580`)**: Filter opportunities by channel (`All`, `Fellowships`, `Scholarships`, `Jobs`, `Grants`, or custom channels) and live text search.
-- **Per-channel Jev Sieve (`POST /v1/systemone`)**: Uses TypeSafe's `noul` (`is_opportunity`), `choice` (`track`), and `score` (`fit`) primitives with customizable prompts, tracks, selection criteria, and **Balanced (≥ 60%)** / **Strict (≥ 80%)** / **Off** thresholds.
+- **Customizable Search Cases**: Create search cases from curated templates or blank searches, customize names/SF Symbol icons/classifier tracks, set channel-wide include/exclude keywords, edit feeds in place, generate RSS feeds directly from a search topic, and export/import `.siftcase.json` configs.
+- **Per-channel Jev Sieve (`POST /v1/systemone`)**: Uses TypeSafe's `noul` (`is_opportunity`), `choice` (`track`), and `score` (`fit`) primitives with customizable prompts, tracks, selection criteria, **Balanced (≥ 45%)** / **Strict (≥ 70%)** / **Off** modes, and per-case confidence overrides.
 - **Direct or Proxy Engine**: Connect directly to `https://api.typesafe.ai/v1/systemone` via macOS Keychain, or point SiftBar at the included `proxy/` relay (`server.mjs` locally or `worker.js` on Cloudflare Workers) so your API key stays off client devices.
 - **Native desktop notifications**: Builds a silent baseline on first launch and alerts when new matching opportunities arrive; clicking a single-item alert opens it in your browser.
 - **Hardened parsing & links**: Disables XML external entity resolution (`shouldResolveExternalEntities = false`) and permits only `http://` and `https://` URLs.

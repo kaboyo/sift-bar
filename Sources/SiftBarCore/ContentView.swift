@@ -304,9 +304,9 @@ public struct ContentView: View {
             if sieveManager.isRefreshing {
                 ProgressView("Loading feeds...")
             } else if enabledChannels.isEmpty || enabledFeedIds.isEmpty {
-                Text("No enabled feeds configured.")
+                Text("No enabled search cases or feeds configured.")
                     .foregroundStyle(.secondary)
-                Button("Manage Sieves") { onManageSieves() }
+                Button("Customize Search Cases") { onManageSieves() }
                     .buttonStyle(.link)
             } else if !searchText.isEmpty {
                 Text("No opportunities match \"\(searchText)\".")
