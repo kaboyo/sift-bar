@@ -51,9 +51,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotifi
         popover.contentSize = NSSize(width: 460, height: 580)
         popover.behavior = .transient
 
-        let contentView = ContentView(onManageSieves: { [weak self] in
-            self?.openManageSievesWindow()
-        })
+        let contentView = ContentView(
+            onManageSieves: { [weak self] in
+                self?.openManageSievesWindow()
+            },
+            onManageChannel: { [weak self] channelId in
+                self?.openManageSievesWindow(channelId: channelId)
+            }
+        )
         .environmentObject(sieveManager)
 
         popover.contentViewController = NSHostingController(rootView: contentView)
@@ -78,11 +83,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotifi
 
     // MARK: - Manage Sieves Window
 
-    func openManageSievesWindow() {
+    func openManageSievesWindow(channelId: UUID? = nil) {
         popover.performClose(nil)
 
         if manageSievesWindow == nil {
-            let view = ManageSievesView().environmentObject(sieveManager)
+            let view = ManageSievesView(initialChannelId: channelId).environmentObject(sieveManager)
             let controller = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: controller)
             window.title = "SiftBar — Manage Channels & Jev Sieve"
@@ -100,6 +105,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, @preconcurrency UNUserNotifi
                     self?.manageSievesWindow = nil
                 }
             }
+        } else if let channelId, let window = manageSievesWindow {
+            let view = ManageSievesView(initialChannelId: channelId).environmentObject(sieveManager)
+            window.contentViewController = NSHostingController(rootView: view)
         }
 
         manageSievesWindow?.makeKeyAndOrderFront(nil)

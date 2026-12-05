@@ -5,6 +5,13 @@ All notable changes to **SiftBar** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-05
+
+### Added
+- **Smart Popover Search & One-Click Save**: Popover search now supports multi-word, quoted (`"..."`), and `-exclude` queries, plus a **`Save`** / **`Monitor "<query>"`** action to convert any search straight into a persistent Search Case.
+- **Quick Popover Customization Menu**: Added an inline `slider.horizontal.3` menu on the active Search Case to switch `Off` / `Balanced` / `Strict`, toggle noise/dedup rules, or jump straight to that Search Case in Settings.
+- **Smarter Keychain Handling**: Skips reading the direct API Keychain item at startup when using Proxy mode and adds a **Clear Stored Keys** button in Engine & Proxy settings to avoid unnecessary macOS Keychain password prompts across ad-hoc builds.
+
 ## [1.3.0] - 2026-12-05
 
 ### Added

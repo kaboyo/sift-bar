@@ -143,4 +143,15 @@ struct RSSParserTests {
         #expect(!channel.matches(title: "Marketing Internship", summary: "Social media"))
         #expect(!channel.matches(title: "Bioinformatics Webinar", summary: "Zoom"))
     }
+
+    @Test("KeywordFilter.matchesSearchQuery supports multi-word, quoted, and -excluded terms")
+    func smartSearchQueryMatching() {
+        let fields = ["MSCA Postdoctoral Fellowship", "EURAXESS", "Fully funded Europe research"]
+
+        #expect(KeywordFilter.matchesSearchQuery("postdoc europe", in: fields))
+        #expect(KeywordFilter.matchesSearchQuery("\"postdoctoral fellowship\" europe", in: fields))
+        #expect(!KeywordFilter.matchesSearchQuery("postdoc -europe", in: fields))
+        #expect(!KeywordFilter.matchesSearchQuery("postdoc asia", in: fields))
+        #expect(KeywordFilter.positiveSearchTopic(from: "climate grant -webinar") == "climate grant")
+    }
 }

@@ -144,7 +144,9 @@ public final class SieveManager: ObservableObject {
         loadJevDecisions()
         loadSavedIds()
         if useKeychain {
-            cachedAPIKey = KeychainStore.load(service: Self.keychainService, account: Self.apiKeyAccount)
+            if engineConfig.endpointMode == .direct {
+                cachedAPIKey = KeychainStore.load(service: Self.keychainService, account: Self.apiKeyAccount)
+            }
             cachedProxyToken = KeychainStore.load(service: Self.keychainService, account: Self.proxyTokenAccount)
         }
     }
@@ -200,8 +202,21 @@ public final class SieveManager: ObservableObject {
         jevLastError = nil
     }
 
+    public func loadStoredAPIKeyIfNeeded() {
+        guard useKeychain, cachedAPIKey.isEmpty else { return }
+        cachedAPIKey = KeychainStore.load(service: Self.keychainService, account: Self.apiKeyAccount)
+    }
+
+    public func clearKeychainSecrets() {
+        setAPIKey("")
+        setProxyToken("")
+    }
+
     public func updateEngineConfig(_ newConfig: JevEngineConfig, clearCache: Bool = true) {
         engineConfig = newConfig
+        if newConfig.endpointMode == .direct {
+            loadStoredAPIKeyIfNeeded()
+        }
         saveConfig()
         if clearCache {
             clearJevCache()

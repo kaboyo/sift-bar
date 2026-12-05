@@ -66,7 +66,11 @@ public struct ManageSievesView: View {
     @State private var launchAtLoginStatus: LaunchAtLoginStatus = .notRegistered
     @State private var launchAtLoginError: String?
 
-    public init() {}
+    private let initialChannelId: UUID?
+
+    public init(initialChannelId: UUID? = nil) {
+        self.initialChannelId = initialChannelId
+    }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -142,7 +146,9 @@ public struct ManageSievesView: View {
         .frame(width: 720, height: 690)
         .onAppear {
             syncEngineInputs()
-            if selectedChannelId == nil {
+            if let initialChannelId, sieveManager.channels.contains(where: { $0.id == initialChannelId }) {
+                selectedChannelId = initialChannelId
+            } else if selectedChannelId == nil {
                 selectedChannelId = sieveManager.channels.first?.id
             }
             syncChannelInputs()
@@ -645,6 +651,14 @@ public struct ManageSievesView: View {
                             }
                         }
                         .pickerStyle(.segmented)
+                        .onChange(of: endpointMode) { newMode in
+                            if newMode == .direct {
+                                sieveManager.loadStoredAPIKeyIfNeeded()
+                                if apiKeyInput.isEmpty {
+                                    apiKeyInput = sieveManager.currentAPIKey
+                                }
+                            }
+                        }
 
                         HStack {
                             Text("Model")
@@ -701,6 +715,13 @@ public struct ManageSievesView: View {
                         sieveManager.clearJevCache()
                     }
 
+                    Button("Clear Stored Keys") {
+                        sieveManager.clearKeychainSecrets()
+                        apiKeyInput = ""
+                        proxyTokenInput = ""
+                        engineTestNotice = (true, "Cleared saved Keychain credentials.")
+                    }
+
                     Button(isTestingEngine ? "Testing..." : "Test Connection") {
                         isTestingEngine = true
                         engineTestNotice = nil
@@ -735,7 +756,9 @@ public struct ManageSievesView: View {
                     Spacer()
 
                     Button("Save & Re-sieve") {
-                        sieveManager.setAPIKey(apiKeyInput)
+                        if endpointMode == .direct {
+                            sieveManager.setAPIKey(apiKeyInput)
+                        }
                         sieveManager.setProxyToken(proxyTokenInput)
                         let updated = JevEngineConfig(
                             endpointMode: endpointMode,

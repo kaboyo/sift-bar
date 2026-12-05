@@ -33,6 +33,60 @@ public enum KeywordFilter {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty }
     }
+
+    /// Evaluates a space-separated search bar query supporting quoted phrases and `-exclude` terms.
+    public static func matchesSearchQuery(_ query: String, in fields: [String]) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+
+        let tokens = tokenizeSearchQuery(trimmed)
+        let haystack = fields.joined(separator: " ").lowercased()
+
+        for token in tokens {
+            if token.hasPrefix("-") && token.count > 1 {
+                let excluded = String(token.dropFirst())
+                if haystack.contains(excluded) { return false }
+            } else {
+                let positive = token.hasPrefix("+") && token.count > 1 ? String(token.dropFirst()) : token
+                if !positive.isEmpty && !haystack.contains(positive) { return false }
+            }
+        }
+        return true
+    }
+
+    /// Extracts positive search keywords suitable for generating an RSS topic query.
+    public static func positiveSearchTopic(from query: String) -> String {
+        tokenizeSearchQuery(query)
+            .filter { !($0.hasPrefix("-") && $0.count > 1) }
+            .map { $0.hasPrefix("+") && $0.count > 1 ? String($0.dropFirst()) : $0 }
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func tokenizeSearchQuery(_ raw: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var inQuotes = false
+
+        for ch in raw.lowercased() {
+            if ch == "\"" {
+                inQuotes.toggle()
+                continue
+            }
+            if ch.isWhitespace && !inQuotes {
+                if !current.isEmpty {
+                    tokens.append(current)
+                    current = ""
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty {
+            tokens.append(current)
+        }
+        return tokens
+    }
 }
 
 public struct Feed: Codable, Identifiable, Equatable, Sendable {

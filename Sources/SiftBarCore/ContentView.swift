@@ -13,9 +13,14 @@ public struct ContentView: View {
     @State private var showSievedOut = false
     @State private var sortOrder: ItemSortOrder = .newest
     let onManageSieves: () -> Void
+    let onManageChannel: ((UUID) -> Void)?
 
-    public init(onManageSieves: @escaping () -> Void) {
+    public init(
+        onManageSieves: @escaping () -> Void,
+        onManageChannel: ((UUID) -> Void)? = nil
+    ) {
         self.onManageSieves = onManageSieves
+        self.onManageChannel = onManageChannel
     }
 
     public var body: some View {
@@ -154,10 +159,20 @@ public struct ContentView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .imageScale(.small)
-            TextField("Filter opportunities...", text: $searchText)
+            TextField("Search (e.g. postdoc europe -webinar)...", text: $searchText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
             if !searchText.isEmpty {
+                Button {
+                    saveCurrentSearchAsChannel()
+                } label: {
+                    Label("Save", systemImage: "plus.circle")
+                        .font(.caption2)
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .help("Create a custom Search Case from this query")
+
                 Button {
                     searchText = ""
                 } label: {
@@ -174,6 +189,57 @@ public struct ContentView: View {
                 .buttonStyle(.plain)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+            }
+
+            if let activeChannel = selectedChannel {
+                Menu {
+                    Section("Mode: \(activeChannel.name)") {
+                        ForEach(SieveMode.allCases) { mode in
+                            Button {
+                                var updated = activeChannel
+                                updated.mode = mode
+                                sieveManager.updateChannel(updated, clearCache: true)
+                                Task { await sieveManager.runJevSieveOnCurrentItems(channelId: updated.id) }
+                            } label: {
+                                if activeChannel.mode == mode {
+                                    Label(mode.label, systemImage: "checkmark")
+                                } else {
+                                    Text(mode.label)
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        var updated = activeChannel
+                        updated.autoFilterNoise.toggle()
+                        sieveManager.updateChannel(updated, clearCache: false)
+                    } label: {
+                        Label("Auto-Suppress Noise", systemImage: activeChannel.autoFilterNoise ? "checkmark.square" : "square")
+                    }
+                    Button {
+                        var updated = activeChannel
+                        updated.deduplicateAcrossFeeds.toggle()
+                        sieveManager.updateChannel(updated, clearCache: false)
+                    } label: {
+                        Label("Deduplicate Feeds", systemImage: activeChannel.deduplicateAcrossFeeds ? "checkmark.square" : "square")
+                    }
+                    Divider()
+                    Button("Edit Search Case...") {
+                        if let onManageChannel {
+                            onManageChannel(activeChannel.id)
+                        } else {
+                            onManageSieves()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .imageScale(.small)
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Quick customize \(activeChannel.name)")
             }
 
             Button {
@@ -280,11 +346,36 @@ public struct ContentView: View {
         return score
     }
 
+    private var selectedChannel: SieveChannel? {
+        guard let selectedChannelId else { return nil }
+        return channelMap[selectedChannelId]
+    }
+
     private func matchesQuery(_ item: FeedItem, query: String) -> Bool {
-        item.title.lowercased().contains(query)
-            || item.feedTitle.lowercased().contains(query)
-            || item.channelName.lowercased().contains(query)
-            || item.summary.lowercased().contains(query)
+        let track = sieveManager.jevDecisions[item.id]?.trackChoice.replacingOccurrences(of: "_", with: " ") ?? ""
+        let deadline = sieveManager.localAssessments[item.id]?.deadlineLabel ?? ""
+        return KeywordFilter.matchesSearchQuery(
+            query,
+            in: [item.title, item.feedTitle, item.channelName, item.summary, track, deadline]
+        )
+    }
+
+    private func saveCurrentSearchAsChannel() {
+        let topic = KeywordFilter.positiveSearchTopic(from: searchText)
+        let raw = topic.isEmpty ? searchText.trimmingCharacters(in: .whitespacesAndNewlines) : topic
+        guard !raw.isEmpty, let rssURL = SearchQuerySource.googleNews.buildURL(query: raw) else { return }
+
+        let title = raw.prefix(24).trimmingCharacters(in: .whitespacesAndNewlines)
+        let starterFeed = Feed(title: "Google News: \(raw)", url: rssURL)
+        let created = sieveManager.addChannel(
+            from: .blank,
+            customName: title.capitalized,
+            icon: "magnifyingglass",
+            initialFeed: starterFeed
+        )
+        showSavedOnly = false
+        selectedChannelId = created.id
+        searchText = ""
     }
 
     private var itemList: some View {
@@ -334,8 +425,13 @@ public struct ContentView: View {
             } else if !searchText.isEmpty {
                 Text("No opportunities match \"\(searchText)\".")
                     .foregroundStyle(.secondary)
-                Button("Clear search") { searchText = "" }
-                    .buttonStyle(.link)
+                HStack(spacing: 12) {
+                    Button("Monitor \"\(KeywordFilter.positiveSearchTopic(from: searchText).isEmpty ? searchText : KeywordFilter.positiveSearchTopic(from: searchText))\"") {
+                        saveCurrentSearchAsChannel()
+                    }
+                    Button("Clear search") { searchText = "" }
+                        .buttonStyle(.link)
+                }
             } else {
                 Text("No opportunities passed the current filter.")
                     .foregroundStyle(.secondary)
