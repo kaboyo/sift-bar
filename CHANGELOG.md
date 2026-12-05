@@ -5,6 +5,16 @@ All notable changes to **SiftBar** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-05
+
+### Added
+- **Multi-Stage Task-Aware Noise Sieve (`NoiseSieve.swift`)**:
+  - **Local Pre-Sieve**: Detects task-specific noise across Fellowships, Scholarships, Jobs, and Grants (advice essays, listicles, past-winner/recap posts, policy/layoff chatter) before spending API calls.
+  - **Deadline Extractor**: Parses closing dates (`Due MMM d`), flags expired deadlines as noise, and highlights urgent deadlines (≤ 14 days).
+  - **Cross-Feed Deduplicator**: Strips UTM/tracking parameters and deduplicates syndicated mirrors within each search case.
+  - **4-Signal Jev Sieve**: Adds a task-specific `is_actionable` anti-noise gate alongside `is_opportunity`, `track`, and `fit` in a single `/v1/systemone` call, computing a composite `signalScore` (0–100%) and human-readable `reason` badges.
+  - **AND-Term Keyword Syntax & Best-Signal Sorting**: Supports `+required` keyword matching and toggling between `Newest` and `Best Signal` sort order in the popover.
+
 ## [1.2.0] - 2026-12-04
 
 ### Added

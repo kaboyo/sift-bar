@@ -99,6 +99,8 @@ public final class SieveManager: ObservableObject {
     @Published public var statuses: [UUID: FeedStatus] = [:]
     @Published public var jevDecisions: [String: JevDecision] = [:]
     @Published public var jevLastError: String?
+    @Published public var localAssessments: [String: LocalSieveAssessment] = [:]
+    @Published public var duplicateReasons: [String: String] = [:]
     @Published public var savedItemIds: Set<String> = []
     @Published public var isRefreshing = false
     @Published public var lastRefreshed: Date?
@@ -233,6 +235,34 @@ public final class SieveManager: ObservableObject {
     public func clearSavedItems() {
         savedItemIds.removeAll()
         saveSavedIds()
+    }
+
+    /// Evaluates local pre-sieve rules, cross-feed deduplication, and cached Jev decisions for an item.
+    public func effectiveSieveOutcome(for item: FeedItem) -> (passed: Bool, reason: String?) {
+        if let dupReason = duplicateReasons[item.id] {
+            return (false, dupReason)
+        }
+        if let local = localAssessments[item.id], local.isNoise {
+            return (false, local.reason ?? "Filtered noise")
+        }
+        if let channel = channels.first(where: { $0.id == item.channelId }),
+           isJevActive(for: channel),
+           let decision = jevDecisions[item.id]
+        {
+            return (decision.passed, decision.reason)
+        }
+        return (true, nil)
+    }
+
+    public func refreshNoiseEvaluations(referenceDate: Date = Date()) {
+        let channelMap = Dictionary(uniqueKeysWithValues: channels.map { ($0.id, $0) })
+        var nextAssessments: [String: LocalSieveAssessment] = [:]
+        for item in items {
+            guard let channel = channelMap[item.channelId] else { continue }
+            nextAssessments[item.id] = NoisePreSieve.assess(item: item, channel: channel, referenceDate: referenceDate)
+        }
+        localAssessments = nextAssessments
+        duplicateReasons = FeedDeduplicator.findDuplicates(in: items, channelsById: channelMap)
     }
 
     public func testEngineConnection(
@@ -450,7 +480,10 @@ public final class SieveManager: ObservableObject {
             selectionCriteria: channel.selectionCriteria,
             includeKeywords: channel.includeKeywords,
             excludeKeywords: channel.excludeKeywords,
-            minProbabilityOverride: channel.minProbabilityOverride
+            minProbabilityOverride: channel.minProbabilityOverride,
+            autoFilterNoise: channel.autoFilterNoise,
+            deduplicateAcrossFeeds: channel.deduplicateAcrossFeeds,
+            antiNoisePrompt: channel.antiNoisePrompt
         )
         channels.append(copy)
         saveConfig()
@@ -509,7 +542,10 @@ public final class SieveManager: ObservableObject {
             selectionCriteria: exported.selectionCriteria,
             includeKeywords: exported.includeKeywords,
             excludeKeywords: exported.excludeKeywords,
-            minProbabilityOverride: exported.minProbabilityOverride
+            minProbabilityOverride: exported.minProbabilityOverride,
+            autoFilterNoise: exported.autoFilterNoise ?? true,
+            deduplicateAcrossFeeds: exported.deduplicateAcrossFeeds ?? true,
+            antiNoisePrompt: exported.antiNoisePrompt
         )
         channels.append(imported)
         saveConfig()
@@ -541,6 +577,7 @@ public final class SieveManager: ObservableObject {
             }
             saveJevDecisions()
         }
+        refreshNoiseEvaluations()
         jevLastError = nil
     }
 
@@ -713,9 +750,12 @@ public final class SieveManager: ObservableObject {
     public func runJevSieveOnCurrentItems(channelId: UUID? = nil) async {
         guard isJevConfigured else { return }
         let channelMap = Dictionary(uniqueKeysWithValues: channels.map { ($0.id, $0) })
+        refreshNoiseEvaluations()
         let candidates = Array(items.filter { item in
             if let channelId, item.channelId != channelId { return false }
             guard let channel = channelMap[item.channelId], isJevActive(for: channel) else { return false }
+            if duplicateReasons[item.id] != nil { return false }
+            if localAssessments[item.id]?.isNoise == true { return false }
             return jevDecisions[item.id] == nil
         }.prefix(40))
 
@@ -810,11 +850,14 @@ public final class SieveManager: ObservableObject {
 
         items.sort { ($0.pubDate ?? .distantPast) > ($1.pubDate ?? .distantPast) }
         saveSeenIds()
+        refreshNoiseEvaluations()
 
-        // Evaluate top uncached items from Jev-active channels before dispatching notifications
+        // Evaluate top non-noise, non-duplicate uncached items from Jev-active channels
         let channelMap = Dictionary(uniqueKeysWithValues: channels.map { ($0.id, $0) })
         let candidates = Array(items.filter { item in
             guard let channel = channelMap[item.channelId], isJevActive(for: channel) else { return false }
+            if duplicateReasons[item.id] != nil { return false }
+            if localAssessments[item.id]?.isNoise == true { return false }
             return jevDecisions[item.id] == nil
         }.prefix(40))
 
@@ -826,12 +869,7 @@ public final class SieveManager: ObservableObject {
 
         for entry in newItemsByFeed {
             let liveChannel = channelMap[entry.channel.id] ?? entry.channel
-            let notifiable: [FeedItem]
-            if isJevActive(for: liveChannel) {
-                notifiable = entry.items.filter { jevDecisions[$0.id]?.passed ?? true }
-            } else {
-                notifiable = entry.items
-            }
+            let notifiable = entry.items.filter { effectiveSieveOutcome(for: $0).passed }
             if !notifiable.isEmpty {
                 await sendNotification(newItems: notifiable, channelName: liveChannel.name, feedTitle: entry.feedTitle)
             }

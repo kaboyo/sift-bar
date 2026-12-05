@@ -326,7 +326,51 @@ struct JevSieveTests {
         let body = try #require(transport.lastRequest?.httpBody)
         let payload = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
         let questions = try #require(payload["questions"] as? [String: [String: Any]])
+        #expect(questions["is_actionable"]?["type"] as? String == "noul")
         let criteria = try #require(questions["track"]?["criteria"] as? [String: String])
         #expect(criteria["seed_grant"] == "Non-dilutive climate seed grant")
+    }
+
+    @Test("Rejects low actionability anti-noise scores and decodes legacy cached JevDecision")
+    func antiNoiseGateAndLegacyDecisionDecode() async throws {
+        let recapJSON = """
+        {
+          "model": "jev-1.14.0",
+          "answers": {
+            "is_opportunity": { "type": "noul", "noul": 0.72 },
+            "is_actionable": { "type": "noul", "noul": 0.14 },
+            "track": { "type": "choice", "choice": "postdoctoral", "confidence": 0.90 },
+            "fit": { "type": "score", "score": 2.8, "confidence": 0.88 }
+          }
+        }
+        """
+        let channel = SieveChannel(name: "Fellowships", kind: .fellowships, mode: .balanced, targetTrack: "postdoctoral")
+        let client = JevSieveClient(transport: RecordingJevTransport(statusCode: 200, responseJSON: recapJSON))
+        let decision = try await client.evaluate(
+            item: makeSampleItem(for: channel),
+            channel: channel,
+            engineConfig: JevEngineConfig(endpointMode: .direct),
+            apiKey: "test-key"
+        )
+
+        #expect(!decision.passed)
+        #expect(decision.reason == "Likely noise/recap (14%)")
+
+        let legacyJSON = """
+        {
+          "itemId": "legacy-1",
+          "isOpportunityProbability": 0.85,
+          "trackChoice": "postdoctoral",
+          "trackConfidence": 0.90,
+          "fitScore": "strong",
+          "fitConfidence": 0.88,
+          "passed": true,
+          "evaluatedAt": 0
+        }
+        """
+        let decoded = try JSONDecoder().decode(JevDecision.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.actionabilityProbability == 0.85)
+        #expect(decoded.signalScore > 80)
+        #expect(decoded.passed)
     }
 }

@@ -3,6 +3,7 @@ import Foundation
 
 public enum KeywordFilter {
     /// Returns true if the item satisfies optional comma-separated include and exclude keywords.
+    /// Prefix an include term with `+` (e.g., `+genomics, postdoc, fellowship`) to require it unconditionally.
     public static func matches(
         title itemTitle: String,
         summary: String,
@@ -10,12 +11,18 @@ public enum KeywordFilter {
         excludeKeywords: String
     ) -> Bool {
         let haystack = (itemTitle + " " + summary).lowercased()
-        let includes = parseKeywords(includeKeywords)
-        if !includes.isEmpty && !includes.contains(where: { haystack.contains($0) }) {
+        let rawIncludes = parseKeywords(includeKeywords)
+        let requiredIncludes = rawIncludes.filter { $0.hasPrefix("+") }.map { String($0.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let optionalIncludes = rawIncludes.filter { !$0.hasPrefix("+") }
+
+        if !requiredIncludes.allSatisfy({ haystack.contains($0) }) {
             return false
         }
-        let excludes = parseKeywords(excludeKeywords)
-        if excludes.contains(where: { haystack.contains($0) }) {
+        if !optionalIncludes.isEmpty && !optionalIncludes.contains(where: { haystack.contains($0) }) {
+            return false
+        }
+        let excludes = parseKeywords(excludeKeywords).map { $0.hasPrefix("-") ? String($0.dropFirst()) : $0 }
+        if excludes.contains(where: { !$0.isEmpty && haystack.contains($0) }) {
             return false
         }
         return true
@@ -142,6 +149,21 @@ public enum ChannelKind: String, Codable, CaseIterable, Identifiable, Sendable {
             return "This announcement describes an actionable research grant, funding opportunity announcement (FOA/RFA), or request for proposals (not general agency news or administrative notices)."
         case .custom:
             return "This announcement describes a real, actionable opportunity matching this channel's topic (not generic commentary, news roundups, or unrelated articles)."
+        }
+    }
+
+    public var defaultAntiNoisePrompt: String {
+        switch self {
+        case .fellowships:
+            return "This item announces an active, open fellowship application call (NOT past-winner congratulations, essay-writing tips, a listicle, or a webinar recap)."
+        case .scholarships:
+            return "This item announces an active, open scholarship award (NOT student-loan policy news, 'top 10' ranking listicles, or study-advice articles)."
+        case .jobs:
+            return "This item announces a specific open role or funded position (NOT career advice, layoffs/hiring commentary, or a generic job-market roundup)."
+        case .grants:
+            return "This item announces an open grant/FOA/RFP accepting proposals (NOT routine policy notices, past-awardee profiles, or event recaps)."
+        case .custom:
+            return "This item is a concrete, current opportunity or target update (NOT a generic listicle, promotional fluff, recap, or expired notice)."
         }
     }
 
@@ -502,6 +524,9 @@ public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
     public var includeKeywords: String
     public var excludeKeywords: String
     public var minProbabilityOverride: Double?
+    public var autoFilterNoise: Bool
+    public var deduplicateAcrossFeeds: Bool
+    public var antiNoisePrompt: String
 
     public init(
         id: UUID = UUID(),
@@ -517,7 +542,10 @@ public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
         selectionCriteria: String = "",
         includeKeywords: String = "",
         excludeKeywords: String = "",
-        minProbabilityOverride: Double? = nil
+        minProbabilityOverride: Double? = nil,
+        autoFilterNoise: Bool = true,
+        deduplicateAcrossFeeds: Bool = true,
+        antiNoisePrompt: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -533,11 +561,15 @@ public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
         self.includeKeywords = includeKeywords
         self.excludeKeywords = excludeKeywords
         self.minProbabilityOverride = minProbabilityOverride
+        self.autoFilterNoise = autoFilterNoise
+        self.deduplicateAcrossFeeds = deduplicateAcrossFeeds
+        self.antiNoisePrompt = antiNoisePrompt ?? kind.defaultAntiNoisePrompt
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, icon, kind, isEnabled, feeds, mode, sievePrompt, tracks, targetTrack, selectionCriteria
         case includeKeywords, excludeKeywords, minProbabilityOverride
+        case autoFilterNoise, deduplicateAcrossFeeds, antiNoisePrompt
     }
 
     public init(from decoder: Decoder) throws {
@@ -557,6 +589,9 @@ public struct SieveChannel: Codable, Identifiable, Equatable, Sendable {
         includeKeywords = try container.decodeIfPresent(String.self, forKey: .includeKeywords) ?? ""
         excludeKeywords = try container.decodeIfPresent(String.self, forKey: .excludeKeywords) ?? ""
         minProbabilityOverride = try container.decodeIfPresent(Double.self, forKey: .minProbabilityOverride)
+        autoFilterNoise = try container.decodeIfPresent(Bool.self, forKey: .autoFilterNoise) ?? true
+        deduplicateAcrossFeeds = try container.decodeIfPresent(Bool.self, forKey: .deduplicateAcrossFeeds) ?? true
+        antiNoisePrompt = try container.decodeIfPresent(String.self, forKey: .antiNoisePrompt) ?? decodedKind.defaultAntiNoisePrompt
     }
 
     public var orderedTrackKeys: [String] {
@@ -601,6 +636,9 @@ public struct SieveChannelExport: Codable, Equatable, Sendable {
     public var includeKeywords: String
     public var excludeKeywords: String
     public var minProbabilityOverride: Double?
+    public var autoFilterNoise: Bool?
+    public var deduplicateAcrossFeeds: Bool?
+    public var antiNoisePrompt: String?
     public var feeds: [FeedExport]
 
     public init(channel: SieveChannel) {
@@ -615,6 +653,9 @@ public struct SieveChannelExport: Codable, Equatable, Sendable {
         self.includeKeywords = channel.includeKeywords
         self.excludeKeywords = channel.excludeKeywords
         self.minProbabilityOverride = channel.minProbabilityOverride
+        self.autoFilterNoise = channel.autoFilterNoise
+        self.deduplicateAcrossFeeds = channel.deduplicateAcrossFeeds
+        self.antiNoisePrompt = channel.antiNoisePrompt
         self.feeds = channel.feeds.map(FeedExport.init)
     }
 }

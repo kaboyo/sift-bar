@@ -157,7 +157,8 @@ struct SieveManagerTests {
             kind: .fellowships,
             feeds: [Feed(title: "Test Fellowships", url: feedURL)],
             mode: .balanced,
-            targetTrack: "postdoctoral"
+            targetTrack: "postdoctoral",
+            autoFilterNoise: false
         )
         manager.channels = [channel]
         manager.setAPIKey("test-key")
@@ -172,6 +173,7 @@ struct SieveManagerTests {
 
         #expect(manager.jevDecisions[manager.items[0].id]?.passed == true)
         #expect(manager.jevDecisions[manager.items[1].id]?.passed == false)
+        #expect(manager.effectiveSieveOutcome(for: manager.items[1]).passed == false)
 
         // Updating channel configuration clears cached decisions for that channel
         channel.mode = .strict

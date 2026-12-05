@@ -90,36 +90,88 @@ public struct JevEngineConfig: Codable, Equatable, Sendable {
 public struct JevDecision: Codable, Equatable, Sendable {
     public let itemId: String
     public let isOpportunityProbability: Double
+    public let actionabilityProbability: Double
     public let trackChoice: String
     public let trackConfidence: Double
     public let fitScore: String
     public let fitConfidence: Double
+    public let signalScore: Int
+    public let reason: String?
     public let passed: Bool
     public let evaluatedAt: Date
 
     public init(
         itemId: String,
         isOpportunityProbability: Double,
+        actionabilityProbability: Double? = nil,
         trackChoice: String,
         trackConfidence: Double,
         fitScore: String,
         fitConfidence: Double,
+        signalScore: Int? = nil,
+        reason: String? = nil,
         passed: Bool,
         evaluatedAt: Date = Date()
     ) {
+        let resolvedActionability = actionabilityProbability ?? isOpportunityProbability
         self.itemId = itemId
         self.isOpportunityProbability = isOpportunityProbability
+        self.actionabilityProbability = resolvedActionability
         self.trackChoice = trackChoice
         self.trackConfidence = trackConfidence
         self.fitScore = fitScore
         self.fitConfidence = fitConfidence
+        self.signalScore = signalScore ?? JevSieveClient.computeSignalScore(
+            isOpportunityProbability: isOpportunityProbability,
+            actionabilityProbability: resolvedActionability,
+            fitScore: fitScore
+        )
+        self.reason = reason
         self.passed = passed
         self.evaluatedAt = evaluatedAt
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case itemId, isOpportunityProbability, actionabilityProbability
+        case trackChoice, trackConfidence, fitScore, fitConfidence
+        case signalScore, reason, passed, evaluatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try container.decode(String.self, forKey: .itemId)
+        let oppProb = try container.decode(Double.self, forKey: .isOpportunityProbability)
+        let actionProb = try container.decodeIfPresent(Double.self, forKey: .actionabilityProbability) ?? oppProb
+        let tChoice = try container.decode(String.self, forKey: .trackChoice)
+        let tConf = try container.decode(Double.self, forKey: .trackConfidence)
+        let fScore = try container.decode(String.self, forKey: .fitScore)
+        let fConf = try container.decode(Double.self, forKey: .fitConfidence)
+        let sig = try container.decodeIfPresent(Int.self, forKey: .signalScore) ?? JevSieveClient.computeSignalScore(
+            isOpportunityProbability: oppProb,
+            actionabilityProbability: actionProb,
+            fitScore: fScore
+        )
+        let rsn = try container.decodeIfPresent(String.self, forKey: .reason)
+        let pass = try container.decode(Bool.self, forKey: .passed)
+        let evalAt = try container.decode(Date.self, forKey: .evaluatedAt)
+
+        self.init(
+            itemId: id,
+            isOpportunityProbability: oppProb,
+            actionabilityProbability: actionProb,
+            trackChoice: tChoice,
+            trackConfidence: tConf,
+            fitScore: fScore,
+            fitConfidence: fConf,
+            signalScore: sig,
+            reason: rsn,
+            passed: pass,
+            evaluatedAt: evalAt
+        )
+    }
+
     public var badgeText: String {
-        let pct = Int((isOpportunityProbability * 100).rounded())
-        return "\(trackChoice.replacingOccurrences(of: "_", with: " ")) • \(fitScore) • \(pct)%"
+        "\(trackChoice.replacingOccurrences(of: "_", with: " ")) • \(fitScore) • \(signalScore)%"
     }
 }
 
@@ -313,9 +365,12 @@ public struct JevSieveClient: Sendable {
 
         let promptText = channel.sievePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let opportunityInstructions = promptText.isEmpty ? channel.kind.defaultSievePrompt : promptText
+        let antiNoiseText = channel.antiNoisePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let antiNoiseInstructions = antiNoiseText.isEmpty ? channel.kind.defaultAntiNoisePrompt : antiNoiseText
 
         let questions: [String: JevQuestion] = [
             "is_opportunity": .noul(instructions: opportunityInstructions),
+            "is_actionable": .noul(instructions: antiNoiseInstructions),
             "track": .choice(
                 instructions: "Which track best fits this \(channel.name.lowercased()) announcement?",
                 criteria: tracksWithOther
@@ -358,49 +413,113 @@ public struct JevSieveClient: Sendable {
             throw JevSieveError.malformedResponse
         }
 
-        let passed = Self.shouldPass(
+        let actionProb = decoded.answers["is_actionable"]?.noul ?? oppProb
+        let outcome = Self.evaluateOutcome(
             isOpportunityProbability: oppProb,
+            actionabilityProbability: actionProb,
             trackChoice: trackChoice,
             fitScore: fitScore,
             mode: channel.mode,
             targetTrack: channel.targetTrack,
             minProbabilityOverride: channel.minProbabilityOverride
         )
+        let signalScore = Self.computeSignalScore(
+            isOpportunityProbability: oppProb,
+            actionabilityProbability: actionProb,
+            fitScore: fitScore
+        )
 
         return JevDecision(
             itemId: item.id,
             isOpportunityProbability: oppProb,
+            actionabilityProbability: actionProb,
             trackChoice: trackChoice,
             trackConfidence: trackAnswer.confidence ?? (trackAnswer.probabilities?[trackChoice] ?? oppProb),
             fitScore: fitScore,
             fitConfidence: fitAnswer.confidence ?? (fitAnswer.probabilities?[fitScore] ?? oppProb),
-            passed: passed
+            signalScore: signalScore,
+            reason: outcome.reason,
+            passed: outcome.passed
         )
+    }
+
+    public static func computeSignalScore(
+        isOpportunityProbability: Double,
+        actionabilityProbability: Double,
+        fitScore: String
+    ) -> Int {
+        let fitWeight: Double
+        switch fitScore {
+        case "exact": fitWeight = 1.0
+        case "strong": fitWeight = 0.85
+        case "partial": fitWeight = 0.50
+        default: fitWeight = 0.10
+        }
+        let raw = (isOpportunityProbability * 0.40) + (actionabilityProbability * 0.30) + (fitWeight * 0.30)
+        return max(0, min(100, Int((raw * 100).rounded())))
+    }
+
+    public static func evaluateOutcome(
+        isOpportunityProbability: Double,
+        actionabilityProbability: Double? = nil,
+        trackChoice: String,
+        fitScore: String,
+        mode: SieveMode,
+        targetTrack: String,
+        minProbabilityOverride: Double? = nil
+    ) -> (passed: Bool, reason: String?) {
+        if mode == .off { return (true, nil) }
+
+        let threshold = minProbabilityOverride ?? mode.minOpportunityProbability
+        guard isOpportunityProbability >= threshold else {
+            let pct = Int((isOpportunityProbability * 100).rounded())
+            return (false, "Low opportunity score (\(pct)%)")
+        }
+
+        if let actionProb = actionabilityProbability {
+            let antiNoiseThreshold = mode == .strict ? max(0.55, threshold - 0.10) : max(0.30, threshold - 0.10)
+            if actionProb < antiNoiseThreshold {
+                let pct = Int((actionProb * 100).rounded())
+                return (false, "Likely noise/recap (\(pct)%)")
+            }
+        }
+
+        guard trackChoice != "other" else {
+            return (false, "Non-opportunity track (other)")
+        }
+
+        if targetTrack != "any" && !targetTrack.isEmpty && trackChoice != targetTrack {
+            // Allow "exact" or "strong" interdisciplinary calls in balanced mode
+            if mode == .strict || (fitScore != "exact" && fitScore != "strong") {
+                return (false, "Off-track (\(trackChoice.replacingOccurrences(of: "_", with: " ")))")
+            }
+        }
+
+        guard mode.allowedScores.contains(fitScore) else {
+            return (false, "Low fit (\(fitScore))")
+        }
+
+        return (true, nil)
     }
 
     public static func shouldPass(
         isOpportunityProbability: Double,
+        actionabilityProbability: Double? = nil,
         trackChoice: String,
         fitScore: String,
         mode: SieveMode,
         targetTrack: String,
         minProbabilityOverride: Double? = nil
     ) -> Bool {
-        if mode == .off { return true }
-        let threshold = minProbabilityOverride ?? mode.minOpportunityProbability
-        guard isOpportunityProbability >= threshold else {
-            return false
-        }
-        guard trackChoice != "other" else {
-            return false
-        }
-        if targetTrack != "any" && !targetTrack.isEmpty && trackChoice != targetTrack {
-            // Allow "exact" or "strong" interdisciplinary calls in balanced mode
-            if mode == .strict || (fitScore != "exact" && fitScore != "strong") {
-                return false
-            }
-        }
-        return mode.allowedScores.contains(fitScore)
+        evaluateOutcome(
+            isOpportunityProbability: isOpportunityProbability,
+            actionabilityProbability: actionabilityProbability,
+            trackChoice: trackChoice,
+            fitScore: fitScore,
+            mode: mode,
+            targetTrack: targetTrack,
+            minProbabilityOverride: minProbabilityOverride
+        ).passed
     }
 }
 

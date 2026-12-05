@@ -1,11 +1,17 @@
 import SwiftUI
 
+private enum ItemSortOrder: String, CaseIterable {
+    case newest = "Newest"
+    case signal = "Best Signal"
+}
+
 public struct ContentView: View {
     @EnvironmentObject var sieveManager: SieveManager
     @State private var selectedChannelId: UUID? = nil
     @State private var showSavedOnly = false
     @State private var searchText = ""
     @State private var showSievedOut = false
+    @State private var sortOrder: ItemSortOrder = .newest
     let onManageSieves: () -> Void
 
     public init(onManageSieves: @escaping () -> Void) {
@@ -161,7 +167,7 @@ public struct ContentView: View {
                 }
                 .buttonStyle(.plain)
             }
-            if sieveOutAvailable && sievedOutCount > 0 {
+            if sievedOutCount > 0 {
                 Button(showSievedOut ? "Hide \(sievedOutCount) sieved" : "+\(sievedOutCount) sieved") {
                     showSievedOut.toggle()
                 }
@@ -169,6 +175,16 @@ public struct ContentView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             }
+
+            Button {
+                sortOrder = (sortOrder == .newest) ? .signal : .newest
+            } label: {
+                Label(sortOrder.rawValue, systemImage: sortOrder == .newest ? "clock" : "sparkles")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Toggle sort order (Newest vs Best Signal)")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -194,35 +210,23 @@ public struct ContentView: View {
         return sieveManager.statuses.filter { activeIds.contains($0.key) && $0.value.lastError != nil }.count
     }
 
-    private var sieveOutAvailable: Bool {
-        if let selectedChannelId, let channel = channelMap[selectedChannelId] {
-            return sieveManager.isJevActive(for: channel)
-        }
-        return sieveManager.hasAnyActiveJevChannel
-    }
-
     private var sievedOutCount: Int {
         let activeFeedIds = enabledFeedIds
-        let map = channelMap
         return sieveManager.items.filter { item in
             guard activeFeedIds.contains(item.feedId) else { return false }
             if let selectedChannelId, item.channelId != selectedChannelId { return false }
-            guard let channel = map[item.channelId], sieveManager.isJevActive(for: channel) else { return false }
-            return sieveManager.jevDecisions[item.id]?.passed == false
+            return !sieveManager.effectiveSieveOutcome(for: item).passed
         }.count
     }
 
     private func countVisibleItems(for channelId: UUID?) -> Int {
         let activeFeedIds = enabledFeedIds
-        let map = channelMap
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return sieveManager.items.filter { item in
             guard activeFeedIds.contains(item.feedId) else { return false }
             if let channelId, item.channelId != channelId { return false }
-            if let channel = map[item.channelId], sieveManager.isJevActive(for: channel), !showSievedOut {
-                if let decision = sieveManager.jevDecisions[item.id], !decision.passed {
-                    return false
-                }
+            if !showSievedOut && !sieveManager.effectiveSieveOutcome(for: item).passed {
+                return false
             }
             guard !query.isEmpty else { return true }
             return matchesQuery(item, query: query)
@@ -241,24 +245,39 @@ public struct ContentView: View {
 
     private var visibleItems: [FeedItem] {
         let activeFeedIds = enabledFeedIds
-        let map = channelMap
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = sieveManager.items.filter { item in
+        var filtered = sieveManager.items.filter { item in
             guard activeFeedIds.contains(item.feedId) else { return false }
             if showSavedOnly {
                 guard sieveManager.isSaved(item) else { return false }
             } else {
                 if let selectedChannelId, item.channelId != selectedChannelId { return false }
-                if let channel = map[item.channelId], sieveManager.isJevActive(for: channel), !showSievedOut {
-                    if let decision = sieveManager.jevDecisions[item.id], !decision.passed {
-                        return false
-                    }
+                if !showSievedOut && !sieveManager.effectiveSieveOutcome(for: item).passed {
+                    return false
                 }
             }
             guard !query.isEmpty else { return true }
             return matchesQuery(item, query: query)
         }
+        if sortOrder == .signal {
+            filtered.sort { lhs, rhs in
+                let lScore = signalRank(for: lhs)
+                let rScore = signalRank(for: rhs)
+                if lScore != rScore { return lScore > rScore }
+                return (lhs.pubDate ?? .distantPast) > (rhs.pubDate ?? .distantPast)
+            }
+        }
         return Array(filtered.prefix(80))
+    }
+
+    private func signalRank(for item: FeedItem) -> Int {
+        let outcome = sieveManager.effectiveSieveOutcome(for: item)
+        if !outcome.passed { return -1 }
+        var score = sieveManager.jevDecisions[item.id]?.signalScore ?? 50
+        if sieveManager.localAssessments[item.id]?.isUrgentDeadline == true {
+            score += 15
+        }
+        return score
     }
 
     private func matchesQuery(_ item: FeedItem, query: String) -> Bool {
@@ -282,10 +301,14 @@ public struct ContentView: View {
                                 else { return nil }
                                 return sieveManager.jevDecisions[item.id]
                             }()
+                            let outcome = sieveManager.effectiveSieveOutcome(for: item)
+                            let local = sieveManager.localAssessments[item.id]
                             ItemRow(
                                 item: item,
                                 showChannelBadge: showSavedOnly || selectedChannelId == nil,
                                 decision: decision,
+                                localAssessment: local,
+                                sievedOutReason: outcome.passed ? nil : outcome.reason,
                                 isSaved: sieveManager.isSaved(item),
                                 onToggleSave: { sieveManager.toggleSaved(item) }
                             )
@@ -382,6 +405,8 @@ struct ItemRow: View {
     let item: FeedItem
     let showChannelBadge: Bool
     let decision: JevDecision?
+    let localAssessment: LocalSieveAssessment?
+    let sievedOutReason: String?
     let isSaved: Bool
     let onToggleSave: () -> Void
     @State private var isHovered = false
@@ -396,7 +421,7 @@ struct ItemRow: View {
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                        .foregroundStyle(decision?.passed == false ? .secondary : .primary)
+                        .foregroundStyle(sievedOutReason != nil ? .secondary : .primary)
 
                     HStack(spacing: 6) {
                         if showChannelBadge {
@@ -413,7 +438,26 @@ struct ItemRow: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                        if let decision {
+                        if let deadlineLabel = localAssessment?.deadlineLabel, sievedOutReason == nil {
+                            let urgent = localAssessment?.isUrgentDeadline == true
+                            Text(deadlineLabel)
+                                .font(.caption2)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background((urgent ? Color.orange : Color.blue).opacity(0.12))
+                                .foregroundStyle(urgent ? Color.orange : Color.blue)
+                                .clipShape(Capsule())
+                        }
+                        if let sievedOutReason {
+                            Text(sievedOutReason)
+                                .font(.caption2)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.orange.opacity(0.14))
+                                .foregroundStyle(Color.orange)
+                                .clipShape(Capsule())
+                                .lineLimit(1)
+                        } else if let decision {
                             Text(decision.badgeText)
                                 .font(.caption2)
                                 .padding(.horizontal, 5)

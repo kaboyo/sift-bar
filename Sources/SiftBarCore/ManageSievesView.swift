@@ -28,6 +28,9 @@ public struct ManageSievesView: View {
     @State private var channelTargetTrack: String = "any"
     @State private var channelCriteria: String = ""
     @State private var channelPrompt: String = ""
+    @State private var channelAntiNoisePrompt: String = ""
+    @State private var channelAutoFilterNoise = true
+    @State private var channelDeduplicateFeeds = true
     @State private var channelIncludeKeywords: String = ""
     @State private var channelExcludeKeywords: String = ""
     @State private var channelTracks: [String: String] = [:]
@@ -424,10 +427,18 @@ public struct ManageSievesView: View {
                                 }
                             }
 
+                            HStack(spacing: 12) {
+                                Toggle("Auto-suppress advice, listicles & expired calls", isOn: $channelAutoFilterNoise)
+                                    .toggleStyle(.checkbox)
+                                Toggle("Deduplicate across feeds", isOn: $channelDeduplicateFeeds)
+                                    .toggleStyle(.checkbox)
+                            }
+                            .font(.caption)
+
                             HStack(spacing: 8) {
-                                TextField("Channel include keywords (any match)", text: $channelIncludeKeywords)
+                                TextField("Include (+required, opt1, opt2)", text: $channelIncludeKeywords)
                                     .textFieldStyle(.roundedBorder)
-                                TextField("Channel exclude keywords", text: $channelExcludeKeywords)
+                                TextField("Exclude keywords", text: $channelExcludeKeywords)
                                     .textFieldStyle(.roundedBorder)
                             }
 
@@ -435,7 +446,7 @@ public struct ManageSievesView: View {
                                 .textFieldStyle(.roundedBorder)
 
                             HStack {
-                                Text("Opportunity Prompt (noul instruction)")
+                                Text("Opportunity Prompt (is_opportunity)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Spacer()
@@ -448,6 +459,21 @@ public struct ManageSievesView: View {
                             TextField("Prompt describing valid opportunities", text: $channelPrompt, axis: .vertical)
                                 .textFieldStyle(.roundedBorder)
                                 .lineLimit(2...4)
+
+                            HStack {
+                                Text("Anti-Noise Gate (is_actionable)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Reset Anti-Noise") {
+                                    channelAntiNoisePrompt = channel.kind.defaultAntiNoisePrompt
+                                }
+                                .font(.caption)
+                                .buttonStyle(.link)
+                            }
+                            TextField("Prompt distinguishing active calls from recaps/advice noise", text: $channelAntiNoisePrompt, axis: .vertical)
+                                .textFieldStyle(.roundedBorder)
+                                .lineLimit(2...3)
 
                             DisclosureGroup("Custom Tracks (\(orderedDraftTrackKeys.count))") {
                                 VStack(alignment: .leading, spacing: 6) {
@@ -762,6 +788,9 @@ public struct ManageSievesView: View {
         channelTargetTrack = channel.targetTrack
         channelCriteria = channel.selectionCriteria
         channelPrompt = channel.sievePrompt
+        channelAntiNoisePrompt = channel.antiNoisePrompt
+        channelAutoFilterNoise = channel.autoFilterNoise
+        channelDeduplicateFeeds = channel.deduplicateAcrossFeeds
         channelIncludeKeywords = channel.includeKeywords
         channelExcludeKeywords = channel.excludeKeywords
         channelTracks = channel.tracks
@@ -789,6 +818,10 @@ public struct ManageSievesView: View {
         updated.selectionCriteria = channelCriteria.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPrompt = channelPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.sievePrompt = trimmedPrompt.isEmpty ? liveChannel.kind.defaultSievePrompt : trimmedPrompt
+        let trimmedAntiNoise = channelAntiNoisePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.antiNoisePrompt = trimmedAntiNoise.isEmpty ? liveChannel.kind.defaultAntiNoisePrompt : trimmedAntiNoise
+        updated.autoFilterNoise = channelAutoFilterNoise
+        updated.deduplicateAcrossFeeds = channelDeduplicateFeeds
         updated.includeKeywords = channelIncludeKeywords.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.excludeKeywords = channelExcludeKeywords.trimmingCharacters(in: .whitespacesAndNewlines)
         var sanitizedTracks = channelTracks.filter { !$0.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
